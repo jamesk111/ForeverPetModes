@@ -464,7 +464,7 @@ function F.visibility()
     end
     local conditions = {}
     local cardCondition = "hide"
-    if not F.classVisible or (d.panelHidden and d.showMinimap)
+    if not F.classVisible or d.panelHidden
         or (d.instance == "inside" and not inside) or (d.instance == "outside" and inside) then
         conditions[1] = "hide"
     else

@@ -26,7 +26,7 @@ local function updateDisplay()
         return
     end
     if not F.panel then F.createPanel() end
-    F.configureHawks(F.panel, class == "HUNTER" and F.db.showHawks)
+    F.configureHawks(F.panel, class == "HUNTER")
     F.layout()
     F.refresh()
 end
@@ -35,7 +35,6 @@ function F.applySettings(db)
     if InCombatLockdown() then return false end
     F.ensureProfileIDs(db)
     F.releaseRemovedProfileKeys(F.db, db)
-    if not db.showMinimap then db.panelHidden = false end
     F.clickSerial = (F.clickSerial or 0) + 1
     F.pending, F.failedProfile = nil, nil
     F.db, ForeverPetModesDB = db, db
@@ -66,6 +65,8 @@ local function command(message)
             local diff = F.differences(p, s)
             F.say(p.label .. ": " .. (#diff == 0 and "active" or table.concat(diff, " ")))
         end
+    elseif message:lower():match("^%s*hawks%s*$") then
+        F.toggleHawks()
     elseif message:lower():match("^%s*movehawks%s*$") and not InCombatLockdown() then
         F.toggleHawkPlacement()
     elseif InCombatLockdown() then
@@ -109,7 +110,7 @@ events:SetScript("OnEvent", function(self, event, unit)
         if F.panel.callSpell and (event == "UNIT_PET" or event == "UNIT_NAME_UPDATE" or event == "UNIT_PORTRAIT_UPDATE"
             or event == "PET_STABLE_UPDATE" or event == "PET_STABLE_CLOSED") then F.refreshCallCard() end
         if (event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER")
-            and not GameTooltip:IsOwned(F.panel.moodIcon) then return end
+            and not F.panel.moodIcon.details:IsShown() then return end
         if event == "UI_SCALE_CHANGED" or event == "DISPLAY_SIZE_CHANGED" or event == "SPELLS_CHANGED" then F.layout() end
         if event == "UNIT_PET" then
             if F.panel.foodPicker and not InCombatLockdown() then F.panel.foodPicker:Hide() end

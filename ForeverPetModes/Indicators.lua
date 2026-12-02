@@ -1,13 +1,17 @@
 local _, F = ...
 local metrics = F.panelMetrics
 
-function F.addPetStatusLines(tip, state, rows)
+local function profileSummary(state)
     local names = {}
     for _, profile in ipairs(F.db.profiles) do
         if F.matchesProfile(profile, state) then names[#names + 1] = profile.label end
     end
     local mode = #names > 0 and table.concat(names, ", ") or (state.stance and "Custom" or "Unknown")
-    tip:AddLine(mode .. "  ·  " .. (state.stance or "Unknown stance"), 1, 1, 1, true)
+    return mode .. "  ·  " .. (state.stance or "Unknown stance")
+end
+
+function F.addPetStatusLines(tip, state, rows)
+    tip:AddLine(profileSummary(state), 1, 1, 1, true)
     if F.db.showHappiness and state.happiness then
         local mood = state.happiness
         tip:AddLine("|A:" .. mood.atlas .. ":16:16|a Happiness: " .. mood.label, 1, 1, 1)
@@ -20,26 +24,56 @@ end
 
 local function showPetDetails(icon)
     local state, pet = icon.state, F.readPetDetails()
-    local tip = GameTooltip
-    tip:SetOwner(icon, "ANCHOR_TOP")
-    tip:SetText(pet.name or "Pet details")
+    local tip = icon.details
+    tip:SetOwner(icon, "ANCHOR_NONE")
+    tip:ClearAllPoints()
+    local panel = icon:GetParent()
+    local center = panel:GetCenter()
+    local left = center and center * panel:GetEffectiveScale() > UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
+    if left then tip:SetPoint("TOPRIGHT", panel, "TOPLEFT", -6, 0)
+    else tip:SetPoint("TOPLEFT", panel, "TOPRIGHT", 6, 0) end
+    tip:SetText(pet.name or "Pet details", 1, 0.84, 0.51)
     local identity = {}
     if pet.level and pet.level > 0 then identity[#identity + 1] = "Level " .. pet.level end
-    if pet.family then identity[#identity + 1] = pet.family end
+    if pet.family and pet.family ~= pet.name then identity[#identity + 1] = pet.family end
     if #identity > 0 then tip:AddLine(table.concat(identity, "  ·  "), 0.85, 0.8, 0.68) end
+    if not state.reason then tip:AddLine(profileSummary(state), 0.94, 0.91, 0.82, true) end
+    local function stat(label, value, r, g, b)
+        tip:AddDoubleLine(label, value, 0.76, 0.73, 0.66, r or 0.95, g or 0.93, b or 0.87)
+    end
+    if pet.name or pet.level or pet.family then tip:AddLine(" ") end
     if pet.health and pet.maxHealth and pet.maxHealth > 0 then
-        tip:AddLine("Health: " .. pet.health .. " / " .. pet.maxHealth, 1, 1, 1)
+        stat("Health", pet.health .. " / " .. pet.maxHealth, 0.61, 0.89, 0.67)
     end
     if pet.power and pet.maxPower and pet.maxPower > 0 then
-        tip:AddLine(pet.resource .. ": " .. pet.power .. " / " .. pet.maxPower, 1, 1, 1)
+        stat(pet.resource, pet.power .. " / " .. pet.maxPower)
     end
     if icon.xp:IsShown() then
-        tip:AddLine("Experience: " .. icon.currentXP .. " / " .. icon.nextXP, 0.83, 0.72, 1)
+        local formatNumber = BreakUpLargeNumbers or tostring
+        stat("Experience", formatNumber(icon.currentXP) .. " / " .. formatNumber(icon.nextXP), 0.83, 0.72, 1)
     end
+    if state.happiness then
+        stat("Happiness", "|A:" .. state.happiness.atlas .. ":14:14|a " .. state.happiness.label)
+    end
+    if pet.loyalty then stat("Loyalty", pet.loyalty) end
     if state.reason then tip:AddLine(state.reason, 1, 0.82, 0.4)
-    else F.addPetStatusLines(tip, state, F.abilityRows(state, F.db.profiles, F.db.pinnedAbilities)) end
-    if pet.loyalty then tip:AddLine("Loyalty: " .. pet.loyalty, 1, 1, 1) end
-    if pet.diet then tip:AddLine("Diet: " .. pet.diet, 1, 1, 1, true) end
+    else
+        local abilities = F.abilityRows(state, F.db.profiles, F.db.pinnedAbilities)
+        if #abilities > 0 then
+            tip:AddLine(" ")
+            tip:AddLine("Autocast", 0.96, 0.79, 0.49)
+            for _, row in ipairs(abilities) do
+                if not row.spell then stat(row.name, "Unavailable", 0.73, 0.73, 0.73)
+                elseif row.spell.on then stat(row.name, "ON", 0.61, 0.89, 0.67)
+                else stat(row.name, "OFF", 1, 0.78, 0.54) end
+            end
+        end
+    end
+    if pet.diet then
+        tip:AddLine(" ")
+        tip:AddLine("Diet", 0.96, 0.79, 0.49)
+        tip:AddLine(pet.diet, 0.84, 0.82, 0.76, true)
+    end
     tip:Show()
 end
 
@@ -177,6 +211,17 @@ function F.createIndicators(panel)
     panel.stanceRule:SetHeight(1)
     panel.stanceRule:SetColorTexture(0.59, 0.53, 0.40, 0.45)
     local icon = CreateFrame("Frame", nil, panel)
+    local details = CreateFrame("GameTooltip", "ForeverPetModesPetTooltip", UIParent, "GameTooltipTemplate")
+    details:SetFrameStrata("TOOLTIP")
+    details:SetClampedToScreen(true)
+    details:EnableMouse(false)
+    details:SetMinimumWidth(216)
+    local background = details:CreateTexture(nil, "BACKGROUND")
+    background:SetPoint("TOPLEFT", 3, -3)
+    background:SetPoint("BOTTOMRIGHT", -3, 3)
+    background:SetColorTexture(0.055, 0.055, 0.052, 1)
+    details:Hide()
+    icon.details = details
     icon:SetMouseMotionEnabled(true)
     icon.texture = icon:CreateTexture(nil, "ARTWORK")
     icon.texture:SetPoint("LEFT")
@@ -209,8 +254,8 @@ function F.createIndicators(panel)
     xpTrack:SetColorTexture(0.24, 0.20, 0.28)
     icon.xp:Hide()
     icon:SetScript("OnEnter", showPetDetails)
-    local function hideTooltip(self)
-        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    local function hideTooltip()
+        details:Hide()
     end
     icon:SetScript("OnLeave", hideTooltip)
     icon:SetScript("OnHide", hideTooltip)
@@ -253,7 +298,7 @@ function F.paintIndicators(panel, state, matches)
             icon.health:Hide()
         end
     end
-    if showDetails and GameTooltip:IsOwned(icon) then showPetDetails(icon) end
+    if showDetails and icon.details:IsShown() then showPetDetails(icon) end
     F.layoutStatus(panel, state, matches)
 end
 

@@ -12,7 +12,7 @@
 | Project icon | [Project avatar](icon.png) |
 | Source | [GitHub repository](https://github.com/jamesk111/ForeverPetModes) |
 | Issues | [Bug reports and feature requests](https://github.com/jamesk111/ForeverPetModes/issues) |
-| Install file | [ForeverPetModes-v0.4.1.zip](https://github.com/jamesk111/ForeverPetModes/releases/download/v0.4.1/ForeverPetModes-v0.4.1.zip) |
+| Install file | [ForeverPetModes-v0.4.2.zip](https://github.com/jamesk111/ForeverPetModes/releases/download/v0.4.2/ForeverPetModes-v0.4.2.zip) |
 
 ## Summary
 
@@ -43,11 +43,11 @@ Each active hawk gets a countdown. The hawk on the left expires first. In the sc
 
 ![Two summoned hawks with about 10 and 17 seconds remaining](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.4.1/docs/curseforge/hawk-timers.png)
 
-Drag the timer outside combat. If you have no hawks out, leave the pet panel visible and type `/fpm movehawks`. The empty timer appears. Drag it where you want it and release to save its position. Right-click it to attach it to the panel again.
+Drag the timer outside combat. Open **Hawk tracker → Save & move tracker** to position it with no hawks out. The tracker can stay visible with the main panel hidden. Right-click the unlocked timer to dock it again.
 
 ## Customize the panel
 
-In `/fpm`, duplicate a profile to choose its stance and autocasts. Pin skills, show icons or names, resize the panel, or fold away the pet commands. If you enable the minimap button, left-click it to show or hide the panel and right-click for settings. You can swap those clicks.
+In `/fpm`, choose **New profile** to set a stance and autocasts, or duplicate an existing profile. Pin skills, show icons or names, resize the panel, or fold away the pet commands. By default, left-click the minimap button to show or hide the main panel and right-click for settings. You can swap those clicks.
 
 [See the food picker and pet details in the gallery](https://www.curseforge.com/wow/addons/forever-pet-modes/gallery) · [Report an issue or suggest a feature](https://github.com/jamesk111/ForeverPetModes/issues) · [Source code](https://github.com/jamesk111/ForeverPetModes)
 

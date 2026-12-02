@@ -50,11 +50,32 @@ function methods:CreateFontString()
     return font
 end
 function methods:SetText(v) self.textValue = v end
+function methods:SetAlpha(value) self.alpha = value end
+-- Stand in for the native renderer. Addon Lua sees only opaque tokens.
+local secretOn, secretOff = {}, {}
+local function nativeSelect(value, yes, no)
+    if value == secretOn then return yes end
+    if value == secretOff then return no end
+    return value and yes or no
+end
+function methods:SetAlphaFromBoolean(value, yes, no) self.alpha = nativeSelect(value, yes, no) end
+C_CurveUtil = {EvaluateColorValueFromBoolean=nativeSelect}
 function methods:SetHeight(v) self.layoutHeight = v end
 function methods:SetValue(v) self.value = v end
 function methods:SetMinMaxValues(lo, hi) self.minimum, self.maximum = lo, hi end
 function methods:SetWidth(v) self.layoutWidth = v end
 function methods:GetText() return self.textValue end
+function methods:SetChecked(value) self.checked = value end
+function methods:GenerateMenu()
+    self.options = {}
+    self.menu(self, {CreateRadio=function(_, label, selected, select, value)
+        self.options[label] = {value=value, selected=selected, select=select}
+    end})
+end
+function methods:SetupMenu(generator)
+    self.menu = generator
+    self:GenerateMenu()
+end
 function methods:GetStringHeight() return 12 end
 function methods:GetUnboundedStringWidth() return #(self.textValue:gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "")) * 6 end
 function methods:SetEnabled(on) self.enabled = on end
@@ -77,6 +98,13 @@ function GetTime() return hawkTime end
 function GetNumTotemSlots() return 4 end
 function GetTotemInfo(slot) return unpack(summons[slot] or {false}, 1, 7) end
 function GetTotemTimeLeft(slot) return summons[slot][3] + summons[slot][4] - hawkTime end
+local zeroDurations = {}
+function GetTotemDuration(slot)
+    return {IsZero=function()
+        if zeroDurations[slot] ~= nil then return zeroDurations[slot] end
+        return not summons[slot] or summons[slot][4] == 0
+    end}
+end
 function GetMinimapShape() return mapShape end
 Minimap = widget("Minimap")
 function Minimap:GetCenter() return 300, 200 end
@@ -103,7 +131,7 @@ function GetPetActionInfo(i) return unpack(slots[i] or {}, 1, 7) end
 function InCombatLockdown() return combat end
 function IsInInstance() return inside end
 function IsModifierKeyDown() return false end
-function issecretvalue(v) return v == secret end
+function issecretvalue(v) return v == secret or v == secretOn or v == secretOff end
 local metadataVersion = "0.0.0-test"
 C_AddOns = { GetAddOnMetadata = function(name, field)
     assert(name == "ForeverPetModes" and field == "Version")
@@ -142,13 +170,14 @@ test("a non-Hunter with a live pet starts with both addon surfaces hidden", func
     playerClass = "WARLOCK"
     event("ADDON_LOADED", "ForeverPetModes")
     event("PLAYER_LOGIN")
-    assert(F.db.huntersOnly and not F.db.showMinimap and not F.panel and not F.minimapButton)
+    assert(F.db.huntersOnly and F.db.showMinimap and not F.panel and not F.minimapButton)
     event("UNIT_PET", "player")
     assert(#callbacks == 0 and SlashCmdList.FOREVERPETMODES)
     playerClass = "HUNTER"
 end)
 test("login builds profiles and matches a localized higher rank", function()
     event("PLAYER_LOGIN")
+    assert(F.minimapButton:IsVisible())
     solo, dungeon = unpack(F.db.profiles)
     for _, w in ipairs(frames) do
         if w.profile == solo then soloButton = w end
@@ -191,7 +220,7 @@ test("a rejected switch leaves only actual state on the panel", function()
     soloButton.scripts.PostClick(soloButton)
     assert(not dungeonButton.mark.shown and not soloButton.mark.shown)
     for i = 1, 4 do flush() end
-    assert(F.failedProfile == solo and not F.panel.status:GetText():find("Solo Mode", 1, true))
+    assert(F.failedProfile == solo and not F.panel.status:GetText():find("Solo", 1, true))
     assert(F.panel.status:GetText():gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") == "Stance: Passive")
     assert(dungeonButton.mark.shown and not soloButton.mark.shown and #chat == 0)
     flush()
@@ -309,8 +338,40 @@ test("settings persist position, empty rule lists and extra profiles", function(
     assert(#restored.profiles == 3 and #restored.profiles[3].rules == 0)
     assert(restored.position.x == 120 and restored.vertical)
 end)
+local function settingsButton(caption)
+    for _, frame in ipairs(frames) do
+        if frame.kind == "Button" and frame.shown and frame.textValue == caption then return frame end
+    end
+    error("Missing button " .. caption)
+end
+local function press(caption)
+    local b = settingsButton(caption)
+    b.scripts.OnClick(b)
+end
+local function fieldControl(label, kind)
+    for _, frame in ipairs(frames) do
+        if frame.kind == kind and frame:IsVisible() and frame.parent.fonts then
+            for _, title in ipairs(frame.parent.fonts) do
+                if title:IsShown() and title:GetText() == label then
+                    local offset = kind == "CheckButton" and 6 or 4
+                    if frame.lastPoint[3] == title.lastPoint[3] + offset then return frame end
+                end
+            end
+        end
+    end
+    error("Missing settings control " .. label)
+end
+
+local function choose(field, option)
+    local dropdown = fieldControl(field, "DropdownButton")
+    assert(dropdown.enabled ~= false)
+    local item = assert(dropdown.options[option], "Missing option " .. option)
+    item.select(item.value)
+end
+
 test("settings window applies edits, cancels and stages reset", function()
     SlashCmdList.FOREVERPETMODES("")
+    press("Appearance")
     local save, cancel, reset, width
     for _, w in ipairs(frames) do
         if w.textValue == "Save" then save = w end
@@ -342,7 +403,7 @@ test("Growl stays first, chips share a row, and hover identifies unmanaged Bite"
     local lines = {}
     function GameTooltip:AddLine(line) lines[#lines+1] = line end
     second.scripts.OnEnter(second)
-    assert(table.concat(lines, " "):find("Dungeon Mode (active): Leave alone", 1, true))
+    assert(table.concat(lines, " "):find("Dungeon (active): Leave alone", 1, true))
 end)
 test("settings header displays the installed addon metadata version", function()
     for _, frame in ipairs(frames) do
@@ -499,7 +560,7 @@ test("minimap click opens settings, drag persists on save, and combat clicks sta
 end)
 test("upgrades preserve minimap visibility and default to left-click for the panel", function()
     local old = F.loadSettings({ width=122 })
-    assert(old.width == 122 and old.huntersOnly and not old.showMinimap and old.panelToggleClick == "Left-click")
+    assert(old.width == 122 and old.huntersOnly and old.showMinimap and old.panelToggleClick == "Left-click")
     for _, saved in ipairs({{showMinimap=true}, {minimapAction="Open settings"}, {minimapAction="Show/hide panel"}}) do
         local upgraded = F.loadSettings(saved)
         assert(upgraded.showMinimap and upgraded.panelToggleClick == "Left-click")
@@ -512,23 +573,11 @@ test("the Panel page swaps the two mouse buttons and saves the choice", function
     F.openSettings()
     local save
     for _, f in ipairs(frames) do if f.textValue == "Save" then save = f end end
-    local function toggle(caption)
-        local body = save.parent.body
-        for _, title in ipairs(body.fonts) do
-            if title.shown and title.textValue == caption then
-                for _, f in ipairs(frames) do
-                    if f.parent == body and f.kind == "Button" and f.shown
-                        and f.lastPoint[3] == title.lastPoint[3] + 4 then return f end
-                end
-            end
-        end
-        error("Missing Panel toggle: " .. caption)
-    end
-    local only, bubble = toggle("Hunters only"), toggle("Minimap button")
-    local mapping = toggle("Show/hide panel with")
-    assert(only.textValue == "Off" and bubble.textValue == "On" and mapping.textValue == "Left-click")
+    local only = fieldControl("Hunters only", "CheckButton")
+    local bubble = fieldControl("Show minimap button", "CheckButton")
+    assert(not only.checked and bubble.checked)
     only.scripts.OnClick(only)
-    mapping.scripts.OnClick(mapping)
+    choose("Toggle main panel with", "Right-click")
     save.scripts.OnClick(save)
     assert(F.db.huntersOnly and F.loadSettings(ForeverPetModesDB).panelToggleClick == "Right-click")
     local b = F.minimapButton
@@ -539,7 +588,13 @@ test("the Panel page swaps the two mouse buttons and saves the choice", function
     assert(F.db.panelHidden and save.parent:IsShown())
     bubble.scripts.OnClick(bubble)
     save.scripts.OnClick(save)
-    assert(not F.db.showMinimap and not F.db.panelHidden and not b.shown)
+    assert(not F.db.showMinimap and F.db.panelHidden and not b.shown)
+    F.openSettings()
+    local hide = fieldControl("Show main panel", "CheckButton")
+    assert(not hide.checked)
+    hide.scripts.OnClick(hide)
+    save.scripts.OnClick(save)
+    assert(not F.db.panelHidden and F.panel.condition ~= "hide")
     assert(F.loadSettings({minimapAngle=math.huge}).minimapAngle == F.defaults.minimapAngle)
 end)
 test("manual hiding persists and showing restores the configured visibility rules", function()
@@ -577,7 +632,7 @@ test("manual hiding persists and showing restores the configured visibility rule
     click("LeftButton")
     d = F.copy(F.db)
     d.showMinimap = false
-    assert(F.applySettings(d) and not F.db.panelHidden and F.panel.condition == rules and not b.shown)
+    assert(F.applySettings(d) and F.db.panelHidden and F.panel.condition == "hide" and not b.shown)
 end)
 test("a collector can capture standalone launchers without a refresh stealing their anchors", function()
     F.db.showMinimap = true
@@ -671,16 +726,6 @@ test("corrupt fields recover without dropping adjacent valid edits", function()
     assert(d.profiles[1].label == "Keep me" and d.profiles[1].rules[1].id == 2649)
     assert(d.profiles[2].stance == "Passive")
 end)
-local function settingsButton(caption)
-    for _, frame in ipairs(frames) do
-        if frame.kind == "Button" and frame.shown and frame.textValue == caption then return frame end
-    end
-    error("Missing button " .. caption)
-end
-local function press(caption)
-    local b = settingsButton(caption)
-    b.scripts.OnClick(b)
-end
 test("custom profiles duplicate independently, rename, cancel removal and save removal", function()
     assert(F.applySettings(F.loadSettings({})))
     F.openSettings()
@@ -706,7 +751,8 @@ end)
 test("pinned ability selection persists, follows trained ranks and can be cleared without that pet", function()
     slots[1] = { "Bite", 132127, false, false, true, true, 17253 }
     F.openSettings()
-    press("All abilities")
+    press("Pet controls")
+    choose("Ability indicators", "Pinned abilities")
     assert(not settingsButton("Knurren (always shown)").enabled)
     press("Bite (pin)")
     press("Save")
@@ -718,6 +764,7 @@ test("pinned ability selection persists, follows trained ranks and can be cleare
     assert(#rows == 2 and rows[1].growl and rows[2].id == 17254)
     slots[1] = nil
     F.openSettings()
+    press("Pet controls")
     press("Bite (pinned)")
     press("Save")
     assert(#F.indicatorRows(F.readPet()) == 1 and next(F.db.pinnedAbilities) == nil)
@@ -731,7 +778,7 @@ test("happiness follows the pet and omits unavailable or restricted values", fun
     local atlases = {"UI-PetMad", "UI-PetNeutral", "UI-PetHappiness"}
     local icon = F.panel.moodIcon
     local lines = {}
-    function GameTooltip:AddLine(line) lines[#lines+1] = line end
+    function icon.details:AddDoubleLine(label, value) lines[#lines+1] = label .. " " .. value end
     for n, label in ipairs({"Unhappy", "Content", "Happy"}) do
         value = n
         event("UNIT_HAPPINESS", "pet")
@@ -739,7 +786,7 @@ test("happiness follows the pet and omits unavailable or restricted values", fun
         assert(icon.shown and icon.texture.atlas == atlases[n])
         assert(not F.panel.status:GetText():find(label, 1, true))
         icon.scripts.OnEnter(icon)
-        assert(GameTooltip:GetText() == "Ash" and table.concat(lines, " "):find("Happiness: " .. label, 1, true))
+        assert(icon.details:GetText() == "Ash" and table.concat(lines, " "):find(atlases[n] .. ":14:14|a " .. label, 1, true))
     end
     F.db.showHappiness = false
     F.refresh()
@@ -933,24 +980,27 @@ test("pet details include identity, vitals and unpinned autocasts and omit unrea
     C_PetInfo.GetPetLoyalty = function() return "Faithful" end
     C_PetInfo.GetPetFoodTypes = function() return {"Meat", "Fish"} end
     local lines = {}
-    function GameTooltip:AddLine(line) lines[#lines+1] = line end
+    function icon.details:AddLine(line) lines[#lines+1] = line end
+    function icon.details:AddDoubleLine(label, value) lines[#lines+1] = label .. " " .. value end
     icon.scripts.OnEnter(icon)
-    assert(GameTooltip:GetText() == "Ash")
+    assert(icon.details:GetText() == "Ash" and icon.details.lastPoint[2] == F.panel)
     local text = table.concat(lines, " ")
-    for _, value in ipairs({"Level 32", "Cat", "334 / 500", "Focus: 65 / 100", "Claw OFF", "Faithful", "Meat, Fish"}) do
+    for _, value in ipairs({"Level 32", "Cat", "Health 334 / 500", "Focus 65 / 100", "Autocast", "Claw OFF", "Loyalty Faithful", "Diet Meat, Fish"}) do
         assert(text:find(value, 1, true), value)
     end
     local getHealth = UnitHealth
     UnitHealth = function() return secret end
     lines = {}
     icon.scripts.OnEnter(icon)
-    assert(not table.concat(lines, " "):find("Health:", 1, true))
+    assert(not table.concat(lines, " "):find("Health ", 1, true))
     UnitHealth = getHealth
     exists = false
     F.refresh()
     lines = {}
     icon.scripts.OnEnter(icon)
-    assert(icon.info.shown and lines[1] == "Summon a pet." and GameTooltip:GetText() == "Pet details")
+    assert(icon.info.shown and lines[1] == "Summon a pet." and icon.details:GetText() == "Pet details")
+    icon.scripts.OnLeave(icon)
+    assert(not icon.details:IsShown())
     exists = true
 end)
 test("pet badge fits both lines inside the face height and refreshes identity without hover", function()
@@ -1090,7 +1140,7 @@ test("favorite keybindings migrate, reassign and release their old actions", fun
     F.openSettings()
     press("Raid")
     press("Advanced")
-    press("None")
+    choose("Keybinding favorite", "1")
     press("Save")
     assert(F.db.profiles[3].favorite == "1" and F.db.profiles[1].favorite == "None")
     local button
@@ -1505,15 +1555,18 @@ test("skill display choices save, cancel and default to both for old or invalid 
     end
     assert(F.applySettings(F.loadSettings({})))
     F.openSettings()
-    press("Icon and name")
+    press("Pet controls")
+    choose("Skill display", "Icon only")
     press("Save")
     assert(F.loadSettings(ForeverPetModesDB).skillDisplay == "Icon only")
     F.openSettings()
-    press("Icon only")
+    press("Pet controls")
+    choose("Skill display", "Name only")
     press("Cancel")
     assert(F.db.skillDisplay == "Icon only")
     F.openSettings()
-    press("Icon only")
+    press("Pet controls")
+    choose("Skill display", "Name only")
     press("Save")
     assert(F.loadSettings(ForeverPetModesDB).skillDisplay == "Name only")
 end)
@@ -1591,11 +1644,11 @@ test("hawk badge reconciles actual summons, cast order, death and reloading in e
     local d = F.loadSettings({})
     assert(F.applySettings(d))
     local p, t = F.panel, F.panel.hawkTracker
-    local badge = t.badges[1]
+    local badge = t.badge
     local function notify(event, ...) t.scripts.OnEvent(t, event, ...) end
     local function text() return badgeText(badge) end
     local width, height = p.layoutWidth, p.layoutHeight
-    assert(not badge.shown and badge.parent == p and t.badges[2].parent == p.callCard)
+    assert(not badge.shown and badge.parent == UIParent)
     hawkTime = 100
     notify("UNIT_SPELLCAST_SUCCEEDED", "player", "cast1", 1293241)
     assert(text() == "1/2  ~18s")
@@ -1627,7 +1680,7 @@ end)
 test("restricted hawk timers expire independently and only successful player hawk casts count", function()
     local t = F.panel.hawkTracker
     local function cast(id, unit) t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", unit or "player", secret, id) end
-    local function text() return badgeText(t.badges[1]) end
+    local function text() return badgeText(t.badge) end
     combat = true
     summons[1] = {secret, secret, secret, secret, secret, secret, secret}
     hawkTime = 200
@@ -1649,7 +1702,7 @@ test("restricted hawk timers expire independently and only successful player haw
     assert(text() == "1/2  ~6s")
     hawkTime = 230
     t.scripts.OnUpdate(t, 1)
-    assert(not t.shown and not t.badges[1].shown)
+    assert(not t.shown and not t.badge.shown)
     cast(1293241)
     cast(2641)
     assert(not t.shown)
@@ -1660,7 +1713,7 @@ test("restricted hawk timers expire independently and only successful player haw
     cast(1293241)
     local d = F.copy(F.db)
     d.showHawks = false
-    assert(F.applySettings(d) and not t.enabled and not t.shown)
+    assert(F.applySettings(d) and not t.shown)
     playerClass, d.showHawks, d.huntersOnly = "WARLOCK", true, false
     assert(F.applySettings(d) and not t.enabled)
     playerClass = "HUNTER"
@@ -1669,7 +1722,7 @@ test("hawk tab follows Feed and moves above the panel at the bottom of the scree
     local p = F.panel
     assert(F.applySettings(F.loadSettings({})))
     local t, tray = p.hawkTracker, assert(p.foodPicker)
-    local badge = t.badges[1]
+    local badge = t.badge
     local width, height = p.layoutWidth, p.layoutHeight
     local bottom, visible = 100, false
     local oldVisible, oldBottom = tray.IsVisible, tray.GetBottom
@@ -1686,7 +1739,11 @@ test("hawk tab follows Feed and moves above the panel at the bottom of the scree
     visible = false
     t.scripts.OnUpdate(t, 0.2)
     assert(badge.lastPoint[2] == p.bg and p.layoutWidth == width and p.layoutHeight == height)
-    assert(badgeText(t.badges[2]) == badgeText(badge))
+    p:Hide()
+    p.callCard:Show()
+    t.scripts.OnUpdate(t, 0.2)
+    assert(badge.lastPoint[2] == p.callCard and badge:IsVisible())
+    p:Show()
     tray.IsVisible, tray.GetBottom = oldVisible, oldBottom
 end)
 test("dragging a hawk tab saves its own scaled screen position and right-click restores docking", function()
@@ -1694,7 +1751,7 @@ test("dragging a hawk tab saves its own scaled screen position and right-click r
     assert(F.applySettings(d))
     local t = p.hawkTracker
     t.scripts.OnEvent(t, "PLAYER_DEAD")
-    local badge, card = unpack(t.badges)
+    local badge = t.badge
     function UIParent:GetWidth() return 1200 end
     function UIParent:GetHeight() return 800 end
     function badge:GetEffectiveScale() return 0.5 end
@@ -1718,17 +1775,16 @@ test("dragging a hawk tab saves its own scaled screen position and right-click r
     hawkTime = hawkTime + 6
     t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast4", 1293241)
     assert(badge.lastPoint[2] == UIParent and badge.lastPoint[4] == 900 and badge.lastPoint[5] == 600)
-    assert(card.lastPoint[2] == UIParent and card.lastPoint[4] == 450 and card.lastPoint[5] == 300)
     combat = true
     badge.scripts.OnDragStart(badge)
-    card.scripts.OnClick(card, "RightButton")
+    badge.scripts.OnClick(badge, "RightButton")
     assert(not badge.dragging and F.db.hawkPosition.x == 0.375)
     combat = false
     F.openSettings()
-    card.scripts.OnClick(card, "RightButton")
+    badge.scripts.OnClick(badge, "RightButton")
     press("Save")
     assert(not F.loadSettings(ForeverPetModesDB).hawkPosition.x)
-    assert(badge.lastPoint[2] == p.bg and card.lastPoint[2] == p.callCard)
+    assert(badge.lastPoint[2] == p.bg)
     assert(not F.loadSettings({hawkPosition={x=0.3, y=2}}).hawkPosition.x)
     t.scripts.OnEvent(t, "PLAYER_DEAD")
     F.db.locked = true
@@ -1741,5 +1797,199 @@ test("dragging a hawk tab saves its own scaled screen position and right-click r
     t.scripts.OnEvent(t, "PLAYER_REGEN_DISABLED")
     combat = false
     assert(not badge.dragging and not badge.shown)
+end)
+test("hawk visibility is independent in all four combinations and survives a reload", function()
+    local p, t = F.panel, F.panel.hawkTracker
+    local d = F.loadSettings({panelHidden=true, showIdleHawks=true, showMinimap=false})
+    assert(F.applySettings(d) and not F.db.showMinimap and p.condition == "hide")
+    local badge = t.badge
+    p:Hide()
+    p.callCard:Hide()
+    assert(badge:IsVisible() and badgeText(badge) == "0/2  ")
+    SlashCmdList.FOREVERPETMODES("movehawks")
+    assert(badge:IsVisible())
+    SlashCmdList.FOREVERPETMODES("hawks")
+    assert(not badge:IsVisible() and p.condition == "hide")
+    assert(F.applySettings(F.loadSettings(ForeverPetModesDB)) and not badge:IsVisible())
+    F.openSettings()
+    SlashCmdList.FOREVERPETMODES("hawks")
+    press("Save")
+    assert(F.db.showHawks and badge:IsVisible() and p.condition == "hide")
+    d = F.copy(F.db)
+    d.panelHidden, d.showMinimap = false, true
+    assert(F.applySettings(d) and p.condition ~= "hide")
+    p:Show()
+    assert(p:IsVisible() and badge:IsVisible())
+    SlashCmdList.FOREVERPETMODES("hawks")
+    assert(p:IsVisible() and not badge:IsVisible())
+    d = F.copy(F.db)
+    d.showIdleHawks = false
+    assert(F.applySettings(d))
+    hawkTime = 300
+    t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", "player", "cast5", 1293241)
+    assert(not badge:IsVisible())
+    F.togglePanel()
+    p:Hide()
+    combat = true
+    SlashCmdList.FOREVERPETMODES("hawks")
+    assert(p.condition == "hide" and badge:IsVisible() and badgeText(badge) == "1/2  ~18s")
+    t.scripts.OnEvent(t, "PLAYER_DEAD")
+    assert(not badge:IsVisible())
+    combat = false
+end)
+
+test("a hawk killed early clears just its own restricted timer, count and bar", function()
+    assert(F.applySettings(F.loadSettings({})))
+    local t = F.panel.hawkTracker
+    local badge = t.badge
+    local function event(name, ...) t.scripts.OnEvent(t, name, ...) end
+    local function cast() event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241) end
+    local function spawn(slot)
+        summons[slot] = {secret, secret, secret, secret, secret, secret, secret}
+        zeroDurations[slot] = secretOff
+        event("PLAYER_TOTEM_UPDATE", slot)
+    end
+    combat, hawkTime = true, 400
+    cast()
+    hawkTime = 403
+    spawn(3)
+    hawkTime = 407
+    spawn(2)
+    cast()
+    assert(badge.alpha == 1 and badge.doubleCount.alpha == 1 and badge.count.alpha == 0)
+    for _, lane in ipairs(badge.lanes) do assert(lane.label.alpha == 1 and lane.fill.alpha == 1) end
+    zeroDurations[3] = secretOn
+    event("PLAYER_TOTEM_UPDATE", 3)
+    assert(badge.alpha == 1 and badge.count.alpha == 1 and badge.count:GetText() == "1/2")
+    assert(badge.doubleCount.alpha == 0 and badge.lanes[1].label.alpha == 0 and badge.lanes[1].fill.alpha == 0)
+    assert(badge.lanes[2].fill.alpha == 1 and badge.lanes[2].label:GetText() == "~18s")
+    hawkTime = 410
+    zeroDurations[2] = secretOn
+    t.scripts.OnUpdate(t, 0.2) -- No second notification.
+    assert(badge.alpha == 0 and badge.lanes[2].label.alpha == 0)
+    hawkTime = 414
+    spawn(3) -- A new cast reuses the dead bird's slot in combat.
+    cast()
+    assert(badge.alpha == 1 and badge.count.alpha == 1 and badge.doubleCount.alpha == 0)
+    assert(badge.lanes[2].label:GetText() == "~18s" and badge.lanes[2].label.alpha == 1)
+    hawkTime = 420
+    cast()
+    spawn(2)
+    assert(badge.doubleCount.alpha == 1)
+    zeroDurations[2] = secretOn -- This time the younger hawk dies first.
+    event("PLAYER_TOTEM_UPDATE", 2)
+    hawkTime = 426
+    cast()
+    assert(badge.lanes[1].label:GetText() == "~6s" and badge.lanes[1].label.alpha == 1)
+    hawkTime = 427
+    spawn(2)
+    assert(badge.doubleCount.alpha == 1 and badge.lanes[1].label:GetText() == "~5s")
+    zeroDurations[2], zeroDurations[3] = true, true
+    event("PLAYER_TOTEM_UPDATE", 3)
+    assert(not badge:IsVisible())
+    combat, summons, zeroDurations = false, {}, {}
+end)
+test("General and Hawk tracker share one draft and dependent controls follow it", function()
+    assert(F.applySettings(F.loadSettings({showMinimap=false})))
+    F.openSettings()
+    local panel = fieldControl("Show main panel", "CheckButton")
+    assert(panel.checked and fieldControl("Show hawk tracker", "CheckButton").checked)
+    local mouse = fieldControl("Toggle main panel with", "DropdownButton")
+    assert(not mouse.enabled)
+    local bubble = fieldControl("Show minimap button", "CheckButton")
+    bubble.scripts.OnClick(bubble)
+    assert(mouse.enabled)
+    panel.scripts.OnClick(panel)
+    local hawks = fieldControl("Show hawk tracker", "CheckButton")
+    hawks.scripts.OnClick(hawks)
+    press("Hawk tracker")
+    hawks = fieldControl("Show hawk tracker", "CheckButton")
+    assert(not hawks.checked and not fieldControl("Show empty hawk tracker", "CheckButton").enabled)
+    assert(not settingsButton("Save & move tracker").enabled)
+    press("General")
+    assert(not fieldControl("Show main panel", "CheckButton").checked)
+    press("Cancel")
+    assert(F.db.showHawks and not F.db.panelHidden and not F.db.showMinimap)
+    F.openSettings()
+    press("Hawk tracker")
+    combat = true
+    press("Save & move tracker")
+    assert(settingsButton("Save").parent:IsShown() and not F.panel.hawkTracker.badge:IsVisible())
+    combat = false
+    press("Save & move tracker")
+    assert(not settingsButton("Save").parent:IsShown() and F.panel.hawkTracker.badge:IsVisible())
+    F.toggleHawkPlacement()
+end)
+test("invalid appearance input keeps the editor on the field and preserves other pages", function()
+    F.openSettings()
+    choose("Show main panel in", "Open world only")
+    press("Appearance")
+    local width = fieldControl("Button width", "EditBox")
+    width:SetText("900")
+    press("Pet controls")
+    assert(width:IsVisible() and settingsButton("Save").parent.heading:GetText() == "Appearance")
+    width:SetText("110")
+    press("Pet controls")
+    choose("Skill display", "Name only")
+    press("Save")
+    assert(F.db.width == 110 and F.db.instance == "outside" and F.db.skillDisplay == "Name only")
+end)
+test("reset stages the visible minimap default and applies it only on Save", function()
+    assert(F.applySettings(F.loadSettings({showMinimap=false})))
+    local launcher = F.minimapButton
+    F.openSettings()
+    press("Reset to defaults")
+    assert(fieldControl("Show minimap button", "CheckButton").checked and not launcher:IsVisible())
+    press("Cancel")
+    assert(not F.db.showMinimap and not launcher:IsVisible())
+    F.openSettings()
+    press("Reset to defaults")
+    press("Save")
+    assert(F.db.showMinimap and launcher:IsVisible())
+    assert(F.applySettings(F.loadSettings(ForeverPetModesDB)) and launcher:IsVisible())
+    F.openSettings()
+    press("Reset to defaults")
+    press("Save")
+    assert(F.minimapButton == launcher and launcher:IsVisible())
+end)
+test("New profile opens from General and Save creates an independent profile", function()
+    assert(F.applySettings(F.loadSettings({})))
+    F.openSettings()
+    press("New profile")
+    local name = fieldControl("Button label", "EditBox")
+    assert(name:GetText() == "Custom 1" and #F.db.profiles == 2)
+    press("New profile")
+    assert(name:GetText() == "Custom 2")
+    press("Cancel")
+    assert(#F.db.profiles == 2)
+    F.openSettings()
+    press("Appearance")
+    local width = fieldControl("Button width", "EditBox")
+    width:SetText("900")
+    press("New profile")
+    assert(width:IsVisible())
+    width:SetText("110")
+    press("Solo")
+    press("Advanced")
+    press("New profile")
+    assert(name:IsVisible() and name:GetText() == "Custom 1")
+    name:SetText("Travel")
+    press("Save")
+    local p = F.loadSettings(ForeverPetModesDB).profiles[3]
+    assert(F.db.width == 110 and p.label == "Travel" and p.stance == "Defensive")
+    assert(#p.rules == 0 and p.favorite == "None" and p.bindingID ~= F.db.profiles[1].bindingID)
+    assert(#F.db.profiles[1].rules == 1 and F.db.profiles[1].favorite == "1")
+end)
+test("only the original built-in labels are shortened on upgrade", function()
+    local fresh = F.loadSettings(nil)
+    assert(fresh.profiles[1].label == "Solo" and fresh.profiles[2].label == "Dungeon")
+    local saved = {profiles={{label="Solo Mode", bindingID=17}, {label="Dungeon Mode"}, {label="Solo Mode"}}}
+    local db = F.loadSettings(saved)
+    assert(db.profiles[1].label == "Solo" and db.profiles[1].bindingID == 17)
+    assert(db.profiles[2].label == "Dungeon" and db.profiles[3].label == "Solo Mode")
+    saved.profiles[1].label = "Questing Mode"
+    assert(F.loadSettings(saved).profiles[1].label == "Questing Mode")
+    db.profiles[2].label = "Dungeon Mode"
+    assert(F.loadSettings(db).profiles[2].label == "Dungeon Mode")
 end)
 print(count .. " tests passed")

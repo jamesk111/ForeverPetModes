@@ -1,5 +1,40 @@
 # Changelog
 
+## v0.4.2
+
+- The hawk tracker can stay visible when the main pet panel is hidden. Type `/fpm hawks` to toggle it, or choose **Show empty hawk tracker** to keep it visible at 0/2.
+- When WoW reports that a hawk’s summon slot has emptied, its timer clears and the other hawk keeps its countdown. A cast with no identifiable slot still runs on an estimate.
+- Open `/fpm` for the new settings sidebar. General puts the main panel, hawk tracker and minimap switches together. **Hawk tracker → Save & move tracker** lets you position it without casting.
+- Choose **New profile** to start with Defensive stance and no autocast rules, or **Duplicate profile** to copy a setup. The built-in labels now read **Solo** and **Dungeon**.
+- Fresh installs and saved resets show the minimap button by default. Upgrades preserve a saved choice to hide it.
+- Hover your pet’s badge for a dark tooltip beside the panel, with aligned stat values, color-coded autocasts and a separate diet section.
+
+Automated tests cover profile migration, reset behavior, hawk slot changes and tooltip data. The revised tooltip layout and early hawk deaths still need confirmation in the live client.
+
+## v0.4.2-preview.5 · Local preview
+
+- The built-in profiles now use **Solo** and **Dungeon**. Existing built-in profiles with their original names adopt the shorter labels on reload.
+
+## v0.4.2-preview.4 · Local preview
+
+- Select **New profile** under **Profiles** in the settings sidebar to start with Defensive stance and no autocast rules. **Duplicate profile** still copies an existing setup.
+
+## v0.4.2-preview.3 · Local preview
+
+- The minimap button is enabled on a fresh install and when you save **Reset to defaults**. A previously saved choice to hide it is still honored on upgrade.
+
+## v0.4.2-preview.2 · Local preview
+
+- Open `/fpm` to find General, Appearance, Pet controls, Hawk tracker and your profiles in the sidebar. General puts all three visibility switches together.
+- Checkboxes show what is enabled. Dropdowns list all available choices. Each profile keeps its stance and ability rules together, with technical fields under Advanced.
+- Select **Hawk tracker → Save & move tracker** to position the tracker without casting. Existing profiles, settings and shortcuts carry over.
+
+## v0.4.2-preview.1 · Local preview
+
+- Keep the hawk tracker visible while the main panel is hidden. Use **Hide main panel** and **Summon Hawk timers** independently in Panel settings. `/fpm hawks` toggles the tracker. **Show empty hawk tracker** keeps it visible at 0/2.
+- The tracker follows each hawk’s summon slot through early deaths, including when WoW restricts combat data. A cast that never receives an identifiable slot still uses an estimated countdown.
+- `/fpm movehawks` also works with the main panel hidden.
+
 ## v0.4.1
 
 - Track up to two summoned hawks in a small tab beneath the pet panel. Each bird has a countdown and a shrinking bar. The first hawk to expire appears on the left and turns amber in its final three seconds. The tab hides when both birds are gone.

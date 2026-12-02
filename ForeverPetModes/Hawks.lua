@@ -3,6 +3,7 @@ local summon = 1293241
 local ranks = { [summon]=true, [1293525]=true, [1293526]=true, [1293527]=true }
 local lifetime, capacity = 18, 2
 local birds = {}
+local recentSlots = {}
 local tracker, lastCast, hawkIcon, hawkName
 local placing = false
 
@@ -33,8 +34,8 @@ local function canMove()
     return not InCombatLockdown() and (placing or not F.db.locked)
 end
 
-local function makeBadge(parent)
-    local badge = CreateFrame("Button", nil, parent, "BackdropTemplate")
+local function makeBadge()
+    local badge = CreateFrame("Button", nil, UIParent, "BackdropTemplate")
     badge:SetSize(126, badgeHeight)
     badge:SetBackdrop({bgFile="Interface\\Buttons\\WHITE8X8", edgeFile="Interface\\Buttons\\WHITE8X8", edgeSize=1})
     badge:SetBackdropColor(0.075, 0.08, 0.07, 0.96)
@@ -75,6 +76,14 @@ local function makeBadge(parent)
     badge.count = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
     badge.count:SetPoint("LEFT", icon, "RIGHT", 4, 0)
     badge.count:SetTextColor(0.94, 0.88, 0.72)
+    badge.doubleCount = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    badge.doubleCount:SetPoint("LEFT", badge.count, "LEFT")
+    badge.doubleCount:SetTextColor(0.94, 0.88, 0.72)
+    badge.doubleCount:SetText("2/2")
+    badge.zeroCount = badge:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    badge.zeroCount:SetPoint("LEFT", badge.count, "LEFT")
+    badge.zeroCount:SetTextColor(0.94, 0.88, 0.72)
+    badge.zeroCount:SetText("0/2")
     local divider = badge:CreateTexture(nil, "ARTWORK")
     divider:SetSize(1, 16)
     divider:SetPoint("LEFT", 51, 0)
@@ -112,7 +121,8 @@ local function dock(badge)
         end
         return
     end
-    local parent = badge:GetParent()
+    local parent = F.panel
+    if not parent:IsVisible() and parent.callCard:IsVisible() then parent = parent.callCard end
     local anchor = parent.bg or parent
     if parent.foodPicker and parent.foodPicker:IsVisible() then anchor = parent.foodPicker end
     local bottom = anchor:GetBottom()
@@ -142,6 +152,34 @@ local function paintLane(lane, bird, now)
     if bird then
         local fraction = math.min(1, remaining / math.max(1, bird.ends - bird.start))
         lane.fill:SetWidth(math.max(1, math.floor(laneWidth * fraction + 0.5)))
+        lane.label:SetAlphaFromBoolean(bird.empty, 0, 1)
+        lane.fill:SetAlphaFromBoolean(bird.empty, 0, 1)
+    else
+        lane.label:SetAlpha(1)
+    end
+end
+
+-- A restricted duration may still drive Blizzard's drawing APIs. Keep the
+-- timer, count and badge consistent without reading back widget state.
+local function paintPresence(badge, first, second)
+    local empty1, empty2 = not first, not second
+    if first then empty1 = first.empty end
+    if second then empty2 = second.empty end
+    if issecretvalue(empty1) or issecretvalue(empty2) then
+        local alpha = C_CurveUtil.EvaluateColorValueFromBoolean
+        local secondGone, secondAlive = alpha(empty2, 1, 0), alpha(empty2, 0, 1)
+        badge.count:SetText("1/2")
+        badge.count:SetAlphaFromBoolean(empty1, secondAlive, secondGone)
+        badge.doubleCount:SetAlphaFromBoolean(empty1, 0, secondAlive)
+        badge.zeroCount:SetAlphaFromBoolean(empty1, secondGone, 0)
+        if F.db.showIdleHawks or placing then badge:SetAlpha(1)
+        else badge:SetAlphaFromBoolean(empty1, secondAlive, 1) end
+    else
+        badge.count:SetText(math.min(#birds, capacity) .. "/" .. capacity)
+        badge.count:SetAlpha(1)
+        badge.doubleCount:SetAlpha(0)
+        badge.zeroCount:SetAlpha(0)
+        badge:SetAlpha(1)
     end
 end
 
@@ -154,69 +192,109 @@ local function render(now)
         if birds[i].ends <= now then table.remove(birds, i) end
     end
     table.sort(birds, earliest)
-    while #birds > capacity do table.remove(birds, 1) end
-    local visible = tracker.enabled and (#birds > 0 or placing)
-    local moving = false
-    for _, badge in ipairs(tracker.badges) do
-        if badge.dragging and (not canMove() or not tracker.enabled) then finishMove(badge) end
-        if visible or badge.dragging then
-            dock(badge)
-            badge:EnableMouse(canMove())
-            badge.count:SetText(#birds .. "/" .. capacity)
-            for i, lane in ipairs(badge.lanes) do paintLane(lane, birds[i], now) end
-        end
-        if badge.dragging then moving = true end
-        badge:SetShown(visible or badge.dragging or false)
+    -- At capacity the next cast can reuse either slot. Keep both bound
+    -- records until the arrival identifies which hawk it replaces.
+    while #birds > capacity do
+        if birds[1].slot and birds[2].slot and not birds[3].slot and now - birds[3].start <= 4 then break end
+        table.remove(birds, 1)
     end
-    tracker:SetShown(visible or moving)
+    local badge = tracker.badge
+    local enabled = tracker.enabled and F.db.showHawks
+    if badge.dragging and (not canMove() or not enabled) then finishMove(badge) end
+    local visible = enabled and (#birds > 0 or placing or F.db.showIdleHawks or badge.dragging) or false
+    if visible then
+        dock(badge)
+        badge:EnableMouse(canMove())
+        for i, lane in ipairs(badge.lanes) do paintLane(lane, birds[i], now) end
+        paintPresence(badge, birds[1], birds[2])
+    end
+    badge:SetShown(visible)
+    tracker:SetShown(visible)
 end
 
-function F.toggleHawkPlacement()
+function F.refreshHawkVisibility()
+    if not F.db.showHawks then placing = false end
+    render(GetTime())
+end
+
+function F.toggleHawkPlacement(forceOpen)
     if InCombatLockdown() then return end
-    if not tracker or not tracker.enabled then
-        F.say("Enable Summon Hawk timers on your Hunter to move the tab.")
+    if not tracker or not tracker.enabled or not F.db.showHawks then
+        F.say("Enable Show hawk tracker in Hawk tracker settings on your Hunter.")
         return
     end
-    if not F.panel:IsVisible() and not F.panel.callCard:IsVisible() then
-        F.say("Show the pet panel before moving the hawk tab.")
-        return
-    end
-    placing = not placing
+    placing = forceOpen or not placing
     render(GetTime())
 end
 
 -- A slot notification may precede or follow the matching cast. Match only
 -- within the arrival window, shorter than the spell's six-second cooldown.
-local function scanSlots(now)
-    for slot = 1, GetNumTotemSlots() do
-        local present, name, start, duration, icon, _, id = GetTotemInfo(slot)
-        local bound
-        for i, bird in ipairs(birds) do
-            if bird.slot == slot then bound = i break end
+local function pendingCast(start)
+    for i = #birds, 1, -1 do
+        local bird = birds[i]
+        if not bird.slot and math.abs(bird.start - start) <= 4 then return bird, i end
+    end
+end
+
+local function syncSlot(slot, now, changed)
+    local present, name, start, duration, icon, _, id = GetTotemInfo(slot)
+    local bound, index
+    for i, bird in ipairs(birds) do
+        if bird.slot == slot then bound, index = bird, i break end
+    end
+    local hawk = ranks[readable(id)] or (hawkIcon and readable(icon) == hawkIcon)
+        or (hawkName and readable(name) == hawkName)
+    local unknown = issecretvalue(id) or issecretvalue(icon) or issecretvalue(name)
+    if (not issecretvalue(present) and not present) or (not hawk and not unknown) then
+        if index then table.remove(birds, index) end
+        recentSlots[slot] = nil
+        return
+    end
+    if hawk and type(readable(start)) == "number" and start > 0
+        and type(readable(duration)) == "number" and duration > 0 then
+        local left = readable(GetTotemTimeLeft(slot))
+        local pending, pendingIndex = pendingCast(start)
+        local bird = bound or pending or {}
+        if bound and pending then table.remove(birds, pendingIndex) end
+        if not bound and not pending then birds[#birds + 1] = bird end
+        bird.start, bird.ends = start, type(left) == "number" and now + left or start + duration
+        bird.slot, bird.estimated, bird.empty = slot, false, false
+        recentSlots[slot] = nil
+        return
+    end
+
+    local empty = GetTotemDuration(slot):IsZero()
+    if not issecretvalue(empty) and empty then
+        if index then table.remove(birds, index) end
+        recentSlots[slot] = nil
+        return
+    end
+    if changed then recentSlots[slot] = now end
+    if (hawk and not bound) or (recentSlots[slot] and now - recentSlots[slot] <= 1) then
+        local pending = pendingCast(now)
+        if pending then
+            if index then table.remove(birds, index) end
+            bound = pending
+            recentSlots[slot] = nil
         end
-        local hawk = ranks[readable(id)] or (hawkIcon and readable(icon) == hawkIcon)
-            or (hawkName and readable(name) == hawkName)
-        if issecretvalue(present) or (present and not hawk and (issecretvalue(id) or issecretvalue(icon) or issecretvalue(name))) then
-            if bound then birds[bound].estimated = true end
-        elseif not present or not hawk then
-            if bound then table.remove(birds, bound) end
-        elseif type(readable(start)) == "number" and start > 0
-            and type(readable(duration)) == "number" and duration > 0 then
-            local left = readable(GetTotemTimeLeft(slot))
-            local ends = type(left) == "number" and now + left or start + duration
-            if bound then table.remove(birds, bound) end
-            for i = #birds, 1, -1 do
-                if not birds[i].slot and math.abs(birds[i].start - start) <= 2 then table.remove(birds, i) end
-            end
-            birds[#birds + 1] = {slot=slot, start=start, ends=ends}
-        elseif bound then
-            birds[bound].estimated = true
-        end
+    end
+    if bound then bound.slot, bound.estimated, bound.empty = slot, true, empty end
+end
+
+local function scanSlots(now, changedSlot)
+    -- Give the notified slot first claim on a pending cast.
+    local slots = GetNumTotemSlots()
+    if type(changedSlot) == "number" and changedSlot >= 1 and changedSlot <= slots then
+        syncSlot(changedSlot, now, true)
+    end
+    for slot = 1, slots do
+        if slot ~= changedSlot then syncSlot(slot, now, false) end
     end
 end
 
 local function reset()
     birds = {}
+    recentSlots = {}
     lastCast = nil
 end
 
@@ -236,11 +314,11 @@ local function onEvent(self, event, unit, castGUID, spellID)
         local now = GetTime()
         if lastCast and now - lastCast < 1 then return end
         lastCast = now
-        birds[#birds + 1] = {start=now, ends=now + lifetime, estimated=true}
+        birds[#birds + 1] = {start=now, ends=now + lifetime, estimated=true, empty=false}
         scanSlots(now)
     else
         if event == "PLAYER_ENTERING_WORLD" then reset() end
-        scanSlots(GetTime())
+        scanSlots(GetTime(), event == "PLAYER_TOTEM_UPDATE" and readable(unit))
     end
     render(GetTime())
 end
@@ -250,17 +328,16 @@ function F.configureHawks(panel, enabled)
     if not tracker then
         tracker = CreateFrame("Frame")
         panel.hawkTracker = tracker
-        tracker.badges = {
-            makeBadge(panel),
-            makeBadge(panel.callCard),
-        }
+        tracker.badge = makeBadge()
         tracker:SetScript("OnEvent", onEvent)
         local elapsed = 0
         tracker:SetScript("OnUpdate", function(_, dt)
             elapsed = elapsed + dt
             if elapsed < 0.2 then return end
             elapsed = 0
-            render(GetTime())
+            local now = GetTime()
+            if #birds > 0 then scanSlots(now) end
+            render(now)
         end)
     end
     if enabled ~= tracker.enabled then
@@ -269,7 +346,7 @@ function F.configureHawks(panel, enabled)
         if enabled then
             hawkIcon = readable(C_Spell.GetSpellTexture(summon))
             hawkName = readable(C_Spell.GetSpellName(summon))
-            for _, badge in ipairs(tracker.badges) do badge.icon:SetTexture(hawkIcon) end
+            tracker.badge.icon:SetTexture(hawkIcon)
             tracker:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
             for _, event in ipairs({"PLAYER_TOTEM_UPDATE", "PLAYER_DEAD", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED", "PLAYER_REGEN_DISABLED"}) do
                 tracker:RegisterEvent(event)
@@ -279,6 +356,8 @@ function F.configureHawks(panel, enabled)
             tracker:UnregisterAllEvents()
         end
     end
+    if not F.db.showHawks then placing = false end
+    tracker.badge:SetScale(F.db.scale)
     if enabled then scanSlots(GetTime()) end
     render(GetTime())
 end

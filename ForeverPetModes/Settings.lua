@@ -4,22 +4,24 @@ local appearance = {
     { "scale", "Panel scale", 0.5, 2 }, { "spacing", "Button spacing", 0, 32 },
     { "border", "Border thickness", 0, 6 }, { "opacity", "Background opacity", 0, 1 },
     { "inactive", "Inactive color (hex)", "color" },
-    { "vertical", "Vertical layout", "toggle" }, { "icons", "Use icons", "toggle" },
-    { "title", "Show title", "toggle" },
+    { "vertical", "Vertical layout", "toggle" }, { "icons", "Use profile icons", "toggle" },
+    { "title", "Show panel title", "toggle" },
 }
 local behavior = {
     { "locked", "Lock position", "toggle" }, { "hideNoPet", "Hide without a pet or care action", "toggle" },
-    { "hideCombat", "Hide in combat", "toggle" }, { "instance", "Show in", { "any", "inside", "outside" } },
+    { "hideCombat", "Hide in combat", "toggle" }, { "instance", "Show main panel in", { "any", "inside", "outside" } },
     { "sound", "Confirmation sound", "toggle" },
     { "huntersOnly", "Hunters only", "toggle" },
-    { "showMinimap", "Minimap button", "toggle" },
-    { "panelToggleClick", "Show/hide panel with", { "Left-click", "Right-click" } },
+    { "showMinimap", "Show minimap button", "toggle" },
+    { "panelToggleClick", "Toggle main panel with", { "Left-click", "Right-click" } },
     { "showRecall", "Pet command buttons", "toggle" },
     { "showHappiness", "Pet happiness", "toggle" },
     { "indicatorMode", "Ability indicators", { "All abilities", "Pinned abilities" } },
     { "showCare", "Pet care buttons", "toggle" },
     { "skillDisplay", "Skill display", { "Icon and name", "Icon only", "Name only" } },
-    { "showHawks", "Summon Hawk timers", "toggle" },
+    { "showHawks", "Show hawk tracker", "toggle" },
+    { "panelHidden", "Show main panel", "toggle" },
+    { "showIdleHawks", "Show empty hawk tracker", "toggle" },
 }
 local profileFields = {
     { "label", "Button label", "label" }, { "stance", "Pet stance", { "Defensive", "Passive", "Aggressive", "Assist" } },
@@ -27,9 +29,26 @@ local profileFields = {
     { "rules", "Autocast rules", "rules" },
     { "favorite", "Keybinding favorite", { "None", "1", "2", "3", "4" } },
 }
+local sections = {
+    {name="General", fields={"panelHidden", "showHawks", "showMinimap", "panelToggleClick", "huntersOnly",
+        "hideNoPet", "hideCombat", "instance"}},
+    {name="Appearance", fields={"locked", "title", "vertical", "icons", "scale", "width", "height",
+        "spacing", "border", "opacity", "inactive"}},
+    {name="Pet controls", fields={"showRecall", "showCare", "showHappiness", "sound", "skillDisplay", "indicatorMode"}},
+    {name="Hawk tracker", fields={"showHawks", "showIdleHawks"}},
+}
+local fieldsByKey, sectionFields = {}, {}
+for _, group in ipairs({appearance, behavior}) do
+    for _, field in ipairs(group) do fieldsByKey[field[1]] = field end
+end
+for _, section in ipairs(sections) do
+    local fields = {}
+    for _, key in ipairs(section.fields) do fields[#fields + 1] = assert(fieldsByKey[key]) end
+    sectionFields[section.name] = fields
+end
 local window, page, draft, advanced
 local tabs, picks, pinButtons = {}, {}, {}
-local render, selectPage
+local render, selectPage, saveChanges
 local rows = {}
 
 local function decode(field, raw)
@@ -108,8 +127,8 @@ function F.loadSettings(saved)
     for _, key in ipairs({"columnWidth", "minPanelHeight"}) do
         if not (db[key] >= 0 and db[key] < 100000) then db[key] = 0 end
     end
-    if type(saved) == "table" and saved.showMinimap == nil then
-        db.showMinimap = saved.minimapAction == "Open settings" or saved.minimapAction == "Show/hide panel"
+    if type(saved) == "table" and saved.showMinimap == nil and saved.minimapAction == "Off" then
+        db.showMinimap = false
     end
     if math.abs(db.minimapAngle) < math.huge then db.minimapAngle = db.minimapAngle % 360
     else db.minimapAngle = F.defaults.minimapAngle end
@@ -128,10 +147,14 @@ function F.loadSettings(saved)
         db.position = F.copy(F.defaults.position)
     end
     local favorites = {}
+    local legacyLabels = type(saved) == "table" and saved.profileLabelVersion == nil
     for i = 1, math.max(#db.profiles, #F.defaults.profiles) do
         local defaults = F.defaults.profiles[i] or F.defaults.profiles[1]
         if type(db.profiles[i]) ~= "table" then db.profiles[i] = F.copy(defaults) end
         local profile = db.profiles[i]
+        if legacyLabels and F.defaults.profiles[i] and profile.label == defaults.label .. " Mode" then
+            profile.label = defaults.label
+        end
         if i > #F.defaults.profiles and not validSaved(profileFields[6], profile.favorite) then profile.favorite = "None" end
         repair(profile, profileFields, defaults)
         if favorites[profile.favorite] then profile.favorite = "None" end
@@ -156,50 +179,74 @@ local function button(parent, width, name, callback)
     return b
 end
 
-local function display(value)
-    if type(value) == "boolean" then return value and "On" or "Off" end
-    return tostring(value)
+local locationNames = {any="Everywhere", inside="Instances only", outside="Open world only"}
+local dependencies = {panelToggleClick="showMinimap", showIdleHawks="showHawks"}
+
+local function updateMoveButton()
+    local _, class = UnitClass("player")
+    window.moveHawks:SetEnabled(draft.showHawks and class == "HUNTER")
 end
 
+local function updateRow(row)
+    if row.choices == "toggle" then
+        local checked = row.value
+        if row.key == "panelHidden" then checked = not checked end
+        row.check:SetChecked(checked)
+    end
+    local dependency = dependencies[row.key]
+    local enabled = not dependency or draft[dependency]
+    row.choice:SetEnabled(enabled)
+    row.check:SetEnabled(enabled)
+    row.title:SetAlpha(enabled and 1 or 0.48)
+end
 
 local function rowAt(i)
     if rows[i] then return rows[i] end
-    local y = 2 + (i - 1) * 29
-    local row = { title = textAt(window.body, "GameFontHighlight", 4, y + 4) }
+    local row = { title = textAt(window.body, "GameFontHighlight", 4, 0) }
+    row.title:SetWidth(202)
+    row.title:SetWordWrap(false)
     row.input = CreateFrame("EditBox", nil, window.body, "InputBoxTemplate")
-    row.input:SetPoint("TOPLEFT", 183, -y)
-    row.input:SetSize(235, 21)
+    row.input:SetSize(201, 21)
     row.input:SetAutoFocus(false)
     row.input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     row.input:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-    row.choice = button(window.body, 243, "", function(self)
-        local choices = row.choices
-        if choices == "toggle" then row.value = not row.value
-        else
-            for index, option in ipairs(choices) do
-                if option == row.value then row.value = choices[index % #choices + 1] break end
-            end
+    row.check = CreateFrame("CheckButton", nil, window.body, "UICheckButtonTemplate")
+    row.check:SetSize(25, 25)
+    row.check:SetHitRectInsets(-204, 0, 0, 0)
+    row.check:SetScript("OnClick", function()
+        row.value = not row.value
+        draft[row.key] = row.value
+        for _, other in ipairs(rows) do
+            if other.title:IsShown() then updateRow(other) end
         end
-        self:SetText(display(row.value))
-        if row.key == "indicatorMode" then F.refreshPicker(F.readPet()) end
+        if page == "Hawk tracker" then updateMoveButton() end
     end)
-    row.choice:SetPoint("TOPLEFT", 177, -y)
+    row.choice = CreateFrame("DropdownButton", nil, window.body, "WowStyle1DropdownTemplate")
+    row.choice:SetSize(210, 23)
     rows[i] = row
     return row
 end
 
+local function setupChoices(row)
+    row.choice:SetupMenu(function(_, menu)
+        for _, option in ipairs(row.choices) do
+            local label = row.key == "instance" and locationNames[option] or option
+            menu:CreateRadio(label, function(value) return row.value == value end, function(value)
+                row.value = value
+                if row.key == "indicatorMode" then
+                    draft.indicatorMode = value
+                    F.refreshPicker(F.readPet())
+                end
+            end, option)
+        end
+    end)
+end
+
 local function currentPage()
-    if page > 1 then
-        local fields = advanced and {profileFields[3], profileFields[4], profileFields[5], profileFields[6]}
-            or {profileFields[1], profileFields[2]}
-        return fields, draft.profiles[page - 1]
-    end
-    if advanced then
-        return {appearance[4], appearance[5], appearance[6], appearance[7]}, draft
-    end
-    return {appearance[1], appearance[2], appearance[3], appearance[8], behavior[1], behavior[6], behavior[7],
-        behavior[8], appearance[9], appearance[10], behavior[2], behavior[3], behavior[4], behavior[5],
-        behavior[9], behavior[12], behavior[10], behavior[13], behavior[14], behavior[11]}, draft
+    if sectionFields[page] then return sectionFields[page], draft end
+    local fields = advanced and {profileFields[3], profileFields[4], profileFields[5], profileFields[6]}
+        or {profileFields[1], profileFields[2]}
+    return fields, draft.profiles[page]
 end
 
 local function capture()
@@ -240,7 +287,7 @@ local function pickAt(i)
     pick.buttons = {}
     for k, caption in ipairs(choices) do
         local b = button(pick, 88, caption, function()
-            local profile = draft.profiles[page - 1]
+            local profile = draft.profiles[page]
             local enabled
             if k ~= 1 then enabled = k == 2 end
             F.setAbility(profile, pick.ability, enabled)
@@ -256,7 +303,7 @@ end
 local function refreshPins(state)
     local fields = currentPage()
     local y = #fields * 29 + 4
-    local abilities = rows[#fields].value == "Pinned abilities" and F.abilityRows(state, draft.profiles, draft.pinnedAbilities) or {}
+    local abilities = draft.indicatorMode == "Pinned abilities" and F.abilityRows(state, draft.profiles, draft.pinnedAbilities) or {}
     for i, row in ipairs(abilities) do
         local b = pinButtons[i]
         if not b then
@@ -285,14 +332,19 @@ end
 
 function F.refreshPicker(state)
     if not window or not window:IsShown() or advanced then return end
-    if page == 1 then refreshPins(state) return end
-    local profile = draft.profiles[page - 1]
+    if page == "Pet controls" then refreshPins(state) return end
+    if sectionFields[page] then return end
+    local profile = draft.profiles[page]
     local stance = rows[2]
-    stance.choices = {}
+    local available = {}
     for _, option in ipairs(profileFields[2][3]) do
         if not next(state.slots) or state.slots[option] or option == stance.value then
-            table.insert(stance.choices, option)
+            table.insert(available, option)
         end
+    end
+    if table.concat(available, "/") ~= table.concat(stance.choices, "/") then
+        stance.choices = available
+        stance.choice:GenerateMenu()
     end
     local abilities = F.abilityRows(state, {profile})
     window.pickerHeading:SetText(#abilities > 0 and "Ability autocast" or "Place a pet ability on the pet bar to configure autocast.")
@@ -320,80 +372,106 @@ function F.refreshPicker(state)
     window.body:SetHeight(128 + #abilities * 30)
 end
 
+-- Reserve one sidebar row for the Profiles heading and one for New profile.
+local navRow, profileHeaderRows = 27, 2
+
 local function showTabs()
-    local count = 1 + #draft.profiles
-    local first = 1 + math.floor((page - 1) / 8) * 8
-    local visible = math.min(8, count - first + 1)
-    for i = 1, visible do
-        if not tabs[i] then
-            tabs[i] = button(window, 103, "", function() selectPage(tabs[i].page, false) end)
-        end
-        local targetPage = first + i - 1
-        local p = draft.profiles[targetPage - 1]
-        local name = p and p.label or "Panel"
-        if name == "Solo Mode" then name = "Solo" elseif name == "Dungeon Mode" then name = "Dungeon" end
+    local count = #sections + #draft.profiles
+    for i = 1, count do
         local tab = tabs[i]
-        tab.page = targetPage
-        tab:SetText(targetPage == page and ("|cffffd274" .. name .. "|r") or name)
+        if not tab then
+            tab = CreateFrame("Button", nil, window.navBody)
+            tab:SetSize(132, 25)
+            local caption = textAt(tab, "GameFontHighlight", 9, 6)
+            caption:SetWidth(116)
+            caption:SetWordWrap(false)
+            tab:SetFontString(caption)
+            tab.selected = tab:CreateTexture(nil, "BACKGROUND")
+            tab.selected:SetAllPoints()
+            tab.selected:SetColorTexture(0.31, 0.25, 0.14, 0.85)
+            tab:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+            tab:SetScript("OnClick", function() selectPage(tab.page, false) end)
+            tabs[i] = tab
+        end
+        local section = sections[i]
+        local target = section and section.name or i - #sections
+        local label = section and section.name or draft.profiles[target].label
+        tab.page = target
+        tab:SetText(label)
+        tab.selected:SetShown(target == page)
+        tab:SetEnabled(target ~= page or advanced)
         tab:ClearAllPoints()
-        tab:SetPoint("TOPLEFT", 15 + (i - 1) % 4 * 107, -43 - math.floor((i - 1) / 4) * 25)
-        tab:SetEnabled(targetPage ~= page or advanced)
+        local row = i - 1 + (section and 0 or profileHeaderRows)
+        tab:SetPoint("TOPLEFT", 0, -row * navRow)
         tab:Show()
     end
-    for i = visible + 1, #tabs do tabs[i]:Hide() end
-    local y = 43 + math.ceil(visible / 4) * 25 + 10
-    window.prev:SetShown(count > 8)
-    window.next:SetShown(count > 8)
-    if count > 8 then
-        window.prev:ClearAllPoints()
-        window.next:ClearAllPoints()
-        window.prev:SetPoint("TOPLEFT", 15, -y)
-        window.next:SetPoint("TOPLEFT", 128, -y)
-        window.prev:SetEnabled(first > 1)
-        window.next:SetEnabled(first + visible <= count)
-        y = y + 26
+    for i = count + 1, #tabs do tabs[i]:Hide() end
+    window.navBody:SetHeight((count + profileHeaderRows) * navRow)
+    if type(page) == "number" then
+        local bottom = (#sections + page + profileHeaderRows) * navRow
+        local height = window.nav:GetHeight()
+        if height and height > 0 then
+            local offset = window.nav:GetVerticalScroll()
+            if bottom - navRow < offset then window.nav:SetVerticalScroll(bottom - navRow)
+            elseif bottom > offset + height then window.nav:SetVerticalScroll(bottom - height) end
+        end
     end
-    window.scroll:ClearAllPoints()
-    window.scroll:SetPoint("TOPLEFT", 15, -y)
-    window.scroll:SetPoint("BOTTOMRIGHT", -35, 73)
 end
 
 render = function()
     local fields, target = currentPage()
     window.message:SetText("")
     showTabs()
-    window.advanced:SetText(advanced and "Basic" or "Advanced")
+    local profile = type(page) == "number"
+    window.heading:SetText(profile and draft.profiles[page].label or page)
+    window.advanced:SetShown(profile)
+    window.advanced:SetText(advanced and "Back to profile" or "Advanced")
     window.scroll:SetVerticalScroll(0)
     for _, row in ipairs(rows) do
         row.title:Hide()
         row.choice:Hide()
+        row.check:Hide()
         row.input:ClearFocus()
         row.input:Hide()
     end
     for _, pick in ipairs(picks) do pick:Hide() end
     for _, b in ipairs(pinButtons) do b:Hide() end
-    window.duplicate:SetShown(page > 1 and not advanced)
-    window.remove:SetShown(page > 3 and not advanced)
+    window.duplicate:SetShown(profile and not advanced)
+    window.remove:SetShown(profile and page > 2 and not advanced)
     local state = F.readPet()
     for i, field in ipairs(fields) do
         local row = rowAt(i)
         local key, kind = field[1], field[3]
+        local y = 2 + (i - 1) * 29
+        if page == "General" then y = y + (i <= 4 and 24 or 56) end
+        row.title:SetPoint("TOPLEFT", 4, -y - 4)
+        row.check:SetPoint("TOPLEFT", 210, -y + 2)
+        row.choice:SetPoint("TOPLEFT", 209, -y)
+        row.input:SetPoint("TOPLEFT", 215, -y)
         row.title:SetText(field[2])
         row.title:Show()
         row.key, row.value, row.choices = key, target[key], kind
-        if kind == "toggle" or type(kind) == "table" then
-            row.input:Hide()
-            row.choice:SetText(display(row.value))
-            row.choice:Show()
-        else
-            row.choice:Hide()
+        updateRow(row)
+        row.check:SetShown(kind == "toggle")
+        row.choice:SetShown(type(kind) == "table")
+        row.input:SetShown(kind ~= "toggle" and type(kind) ~= "table")
+        if type(kind) == "table" then
+            setupChoices(row)
+        elseif kind ~= "toggle" then
             row.input:SetText(key == "rules" and F.rulesText(row.value) or tostring(row.value))
             row.input:SetCursorPosition(0)
-            row.input:Show()
         end
     end
-    window.body:SetHeight(#fields * 29 + 6)
-    window.pickerHeading:SetShown(page > 1 and not advanced)
+    local general = page == "General"
+    window.surfaceHeading:SetShown(general)
+    window.visibilityHeading:SetShown(general)
+    window.body:SetHeight(#fields * 29 + 6 + (general and 56 or 0))
+    window.pickerHeading:SetShown(profile and not advanced)
+    local hawks = page == "Hawk tracker"
+    window.hawkHint:SetShown(hawks)
+    window.moveHawks:SetShown(hawks)
+    updateMoveButton()
+    if hawks then window.body:SetHeight(152) end
     F.refreshPicker(state)
 end
 
@@ -403,9 +481,56 @@ selectPage = function(nextPage, showAdvanced)
     render()
 end
 
+saveChanges = function()
+    if not capture() then return end
+    if draft.width ~= F.db.width then draft.columnWidth = 0 end
+    local state = F.readPet()
+    for i, profile in ipairs(draft.profiles) do
+        if F.rulesText(profile.rules) ~= F.rulesText(F.db.profiles[i] and F.db.profiles[i].rules or {}) then
+            local _, problem, kind = F.macro(profile, state)
+            if kind == "rules" then
+                page, advanced = i, false
+                render()
+                window.message:SetText(problem)
+                return
+            end
+        end
+    end
+    if not F.applySettings(draft) then
+        window.message:SetText("Save your edits after combat.")
+        return false
+    end
+    window:Hide()
+    return true
+end
+
+local function addProfile(source)
+    if not capture() then return end
+    local profile
+    if source then
+        profile = F.copy(source)
+    else
+        local defaults = F.defaults.profiles[1]
+        profile = {stance=defaults.stance, color=defaults.color, icon=defaults.icon, rules={}}
+    end
+    local names = {}
+    for _, p in ipairs(draft.profiles) do names[p.label] = true end
+    local n = 1
+    while names["Custom " .. n] do n = n + 1 end
+    profile.label = "Custom " .. n
+    profile.favorite = "None"
+    profile.bindingID = nil
+    table.insert(draft.profiles, profile)
+    page, advanced = #draft.profiles, false
+    render()
+    rows[1].input:SetFocus()
+    rows[1].input:HighlightText()
+end
+
 local function build()
     window = CreateFrame("Frame", "ForeverPetModesSettings", UIParent, "BackdropTemplate")
-    window:SetSize(476, 448)
+    window:SetSize(650, 470)
+    window:SetClampedToScreen(true)
     window:SetPoint("CENTER")
     window:SetFrameStrata("DIALOG")
     window:EnableMouse(true)
@@ -420,65 +545,63 @@ local function build()
         label:SetPoint("LEFT", title, "RIGHT", 8, 0)
         label:SetText("v" .. version)
     end
-    window.advanced = button(window, 85, "Advanced", function() selectPage(page, not advanced) end)
-    window.advanced:SetPoint("TOPRIGHT", -15, -9)
+    window.nav = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
+    window.nav:SetPoint("TOPLEFT", 16, -58)
+    window.nav:SetPoint("BOTTOMRIGHT", window, "BOTTOMLEFT", 149, 73)
+    window.navBody = CreateFrame("Frame", nil, window.nav)
+    window.navBody:SetSize(133, 1)
+    window.nav:SetScrollChild(window.navBody)
+    textAt(window.navBody, "GameFontNormalSmall", 4, #sections * navRow + 9):SetText("Profiles")
+    button(window.navBody, 132, "New profile", function() addProfile() end)
+        :SetPoint("TOPLEFT", 0, -(#sections + 1) * navRow)
+    local divider = window:CreateTexture(nil, "ARTWORK")
+    divider:SetColorTexture(0.42, 0.35, 0.23, 0.7)
+    divider:SetPoint("TOPLEFT", 181, -52)
+    divider:SetPoint("BOTTOMLEFT", 181, 68)
+    divider:SetWidth(1)
+    window.heading = textAt(window, "GameFontNormalLarge", 196, 54)
+    window.heading:SetWidth(312)
+    window.heading:SetWordWrap(false)
+    window.advanced = button(window, 112, "Advanced", function() selectPage(page, not advanced) end)
+    window.advanced:SetPoint("TOPRIGHT", -24, -48)
     window.scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
+    window.scroll:SetPoint("TOPLEFT", 194, -89)
+    window.scroll:SetPoint("BOTTOMRIGHT", -32, 73)
     window.body = CreateFrame("Frame", nil, window.scroll)
     window.body:SetSize(426, 1)
     window.scroll:SetScrollChild(window.body)
-    window.prev = button(window, 110, "Previous tabs", function() selectPage(1 + (math.floor((page - 1) / 8) - 1) * 8, false) end)
-    window.next = button(window, 110, "Next tabs", function() selectPage(1 + (math.floor((page - 1) / 8) + 1) * 8, false) end)
+    window.surfaceHeading = textAt(window.body, "GameFontNormal", 4, 3)
+    window.surfaceHeading:SetText("On screen")
+    window.visibilityHeading = textAt(window.body, "GameFontNormal", 4, 151)
+    window.visibilityHeading:SetText("Visibility rules")
+    window.hawkHint = textAt(window.body, "GameFontHighlightSmall", 4, 69)
+    window.hawkHint:SetWidth(405)
+    window.hawkHint:SetText("The tracker can stay visible with the main panel hidden. Drag it outside combat to place it anywhere.")
+    window.moveHawks = button(window.body, 168, "Save & move tracker", function()
+        if saveChanges() then F.toggleHawkPlacement(true) end
+    end)
+    window.moveHawks:SetPoint("TOPLEFT", 4, -111)
     window.duplicate = button(window.body, 145, "Duplicate profile", function()
-        if not capture() then return end
-        local profile = F.copy(draft.profiles[page - 1])
-        local names = {}
-        for _, p in ipairs(draft.profiles) do names[p.label] = true end
-        local n = 1
-        while names["Custom " .. n] do n = n + 1 end
-        profile.label = "Custom " .. n
-        profile.favorite = "None"
-        profile.bindingID = nil
-        table.insert(draft.profiles, profile)
-        page = #draft.profiles + 1
-        render()
-        rows[1].input:SetFocus()
-        rows[1].input:HighlightText()
+        addProfile(draft.profiles[page])
     end)
     window.duplicate:SetPoint("TOPLEFT", 4, -62)
     window.remove = button(window.body, 145, "Remove profile", function()
-        if page <= 3 then return end
-        table.remove(draft.profiles, page - 1)
-        page = math.min(page, #draft.profiles + 1)
+        if page <= 2 then return end
+        table.remove(draft.profiles, page)
+        page = math.min(page, #draft.profiles)
         render()
     end)
     window.remove:SetPoint("TOPLEFT", 155, -62)
     window.pickerHeading = textAt(window.body, "GameFontNormal", 4, 98)
-    window.message = textAt(window, "GameFontHighlightSmall", 16, 382)
+    window.message = textAt(window, "GameFontHighlightSmall", 16, 410)
     window.message:SetWidth(443)
     button(window, 128, "Reset to defaults", function()
-        draft, page, advanced = F.copy(F.defaults), 1, false
+        draft, page, advanced = F.copy(F.defaults), "General", false
         render()
         window.message:SetText("Defaults are staged. Save to apply or Cancel to keep your settings.")
     end):SetPoint("BOTTOMLEFT", 15, 13)
     button(window, 72, "Cancel", function() window:Hide() end):SetPoint("BOTTOMRIGHT", -95, 13)
-    button(window, 72, "Save", function()
-        if not capture() then return end
-        if draft.width ~= F.db.width then draft.columnWidth = 0 end
-        local state = F.readPet()
-        for i, profile in ipairs(draft.profiles) do
-            if F.rulesText(profile.rules) ~= F.rulesText(F.db.profiles[i] and F.db.profiles[i].rules or {}) then
-                local _, problem, kind = F.macro(profile, state)
-                if kind == "rules" then
-                    page, advanced = i + 1, false
-                    render()
-                    window.message:SetText(problem)
-                    return
-                end
-            end
-        end
-        if F.applySettings(draft) then window:Hide()
-        else window.message:SetText("Save your edits after combat.") end
-    end):SetPoint("BOTTOMRIGHT", -15, 13)
+    button(window, 72, "Save", function() saveChanges() end):SetPoint("BOTTOMRIGHT", -15, 13)
     UISpecialFrames[#UISpecialFrames + 1] = "ForeverPetModesSettings"
 end
 
@@ -499,10 +622,26 @@ function F.syncPanelGeometry()
     end
 end
 
+local function toggleVisibility(key)
+    F.db[key] = not F.db[key]
+    if not window or not window:IsShown() then return end
+    draft[key] = F.db[key]
+    for _, row in ipairs(rows) do
+        if row.key == key and row.check:IsShown() then row.value = draft[key] end
+        if row.title:IsShown() then updateRow(row) end
+    end
+    if page == "Hawk tracker" then updateMoveButton() end
+end
+
+function F.toggleHawks()
+    if not F.panel or not F.panel.hawkTracker or not F.panel.hawkTracker.enabled then return end
+    toggleVisibility("showHawks")
+    F.refreshHawkVisibility()
+end
+
 function F.togglePanel()
     if InCombatLockdown() or not F.panel or not F.classVisible or not F.db.showMinimap then return end
-    F.db.panelHidden = not F.db.panelHidden
-    if window and window:IsShown() then draft.panelHidden = F.db.panelHidden end
+    toggleVisibility("panelHidden")
     F.visibility()
 end
 
@@ -517,7 +656,8 @@ end
 function F.openSettings()
     if not window then build()
     elseif window:IsShown() then window:Hide() return end
-    page, advanced, draft = 1, false, F.copy(F.db)
+    page, advanced, draft = "General", false, F.copy(F.db)
+    window.nav:SetVerticalScroll(0)
     window:Show()
     render()
 end
