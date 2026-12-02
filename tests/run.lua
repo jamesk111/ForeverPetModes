@@ -50,6 +50,13 @@ function methods:CreateFontString()
     return font
 end
 function methods:SetText(v) self.textValue = v end
+function methods:SetTimerDuration(duration, _, direction)
+    assert(direction == Enum.StatusBarTimerDirection.RemainingTime)
+    self.nativeSlot = duration.slot
+end
+function methods:SetFormattedText(format, value)
+    assert(format == "%.0fs" and issecretvalue(value))
+end
 function methods:SetAlpha(value) self.alpha = value end
 -- Stand in for the native renderer. Addon Lua sees only opaque tokens.
 local secretOn, secretOff = {}, {}
@@ -98,12 +105,8 @@ function GetTime() return hawkTime end
 function GetNumTotemSlots() return 4 end
 function GetTotemInfo(slot) return unpack(summons[slot] or {false}, 1, 7) end
 function GetTotemTimeLeft(slot) return summons[slot][3] + summons[slot][4] - hawkTime end
-local zeroDurations = {}
 function GetTotemDuration(slot)
-    return {IsZero=function()
-        if zeroDurations[slot] ~= nil then return zeroDurations[slot] end
-        return not summons[slot] or summons[slot][4] == 0
-    end}
+    return {slot=slot, GetRemainingDuration=function() return secret end}
 end
 function GetMinimapShape() return mapShape end
 Minimap = widget("Minimap")
@@ -142,7 +145,8 @@ C_Spell = { GetSpellTexture=function() return 134400 end, GetSpellName=function(
 C_Timer = { After=function(_, fn) callbacks[#callbacks+1] = fn end }
 DEFAULT_CHAT_FRAME = { AddMessage=function(_, msg) chat[#chat+1] = msg end }
 UIParent, SlashCmdList, UISpecialFrames, NUM_PET_ACTION_SLOTS = {}, {}, {}, 10
-Enum = { ForbiddenAspect = { ScriptedInput = 1 } }
+Enum = { ForbiddenAspect = { ScriptedInput = 1 }, StatusBarInterpolation={Immediate=0},
+    StatusBarTimerDirection={RemainingTime=1} }
 local nativeButton = { IsForbidden = function() return false end, IsObjectType = function() return true end,
     HasAccessConstraints = function() return false end, HasAnyForbiddenAspects = function() return false end }
 for slot = 1, 10 do _G["PetActionButton" .. slot] = nativeButton end
@@ -1675,7 +1679,10 @@ test("hawk badge reconciles actual summons, cast order, death and reloading in e
     assert(text() == "1/2  18s")
     summons = {}
     notify("PLAYER_TOTEM_UPDATE", 2)
-    assert(not badge.shown and not t.shown)
+    assert(not badge.shown)
+    hawkTime = hawkTime + 5
+    t.scripts.OnUpdate(t, 5)
+    assert(not t.shown)
 end)
 test("restricted hawk timers expire independently and only successful player hawk casts count", function()
     local t = F.panel.hawkTracker
@@ -1702,13 +1709,13 @@ test("restricted hawk timers expire independently and only successful player haw
     assert(text() == "1/2  ~6s")
     hawkTime = 230
     t.scripts.OnUpdate(t, 1)
-    assert(not t.shown and not t.badge.shown)
+    assert(t.shown and not t.badge.shown)
     cast(1293241)
     cast(2641)
-    assert(not t.shown)
+    assert(not t.badge.shown)
     cast(1293241)
     t.scripts.OnEvent(t, "PLAYER_DEAD")
-    assert(not t.shown)
+    assert(not t.badge.shown)
     combat, summons = false, {}
     cast(1293241)
     local d = F.copy(F.db)
@@ -1845,8 +1852,7 @@ test("a hawk killed early clears just its own restricted timer, count and bar", 
     local function event(name, ...) t.scripts.OnEvent(t, name, ...) end
     local function cast() event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241) end
     local function spawn(slot)
-        summons[slot] = {secret, secret, secret, secret, secret, secret, secret}
-        zeroDurations[slot] = secretOff
+        summons[slot] = {secretOn, secret, secret, secret, secret, secret, secret}
         event("PLAYER_TOTEM_UPDATE", slot)
     end
     combat, hawkTime = true, 400
@@ -1858,13 +1864,13 @@ test("a hawk killed early clears just its own restricted timer, count and bar", 
     cast()
     assert(badge.alpha == 1 and badge.doubleCount.alpha == 1 and badge.count.alpha == 0)
     for _, lane in ipairs(badge.lanes) do assert(lane.label.alpha == 1 and lane.fill.alpha == 1) end
-    zeroDurations[3] = secretOn
+    summons[3][1] = secretOff
     event("PLAYER_TOTEM_UPDATE", 3)
     assert(badge.alpha == 1 and badge.count.alpha == 1 and badge.count:GetText() == "1/2")
     assert(badge.doubleCount.alpha == 0 and badge.lanes[1].label.alpha == 0 and badge.lanes[1].fill.alpha == 0)
     assert(badge.lanes[2].fill.alpha == 1 and badge.lanes[2].label:GetText() == "~18s")
     hawkTime = 410
-    zeroDurations[2] = secretOn
+    summons[2][1] = secretOff
     t.scripts.OnUpdate(t, 0.2) -- No second notification.
     assert(badge.alpha == 0 and badge.lanes[2].label.alpha == 0)
     hawkTime = 414
@@ -1876,7 +1882,7 @@ test("a hawk killed early clears just its own restricted timer, count and bar", 
     cast()
     spawn(2)
     assert(badge.doubleCount.alpha == 1)
-    zeroDurations[2] = secretOn -- This time the younger hawk dies first.
+    summons[2][1] = secretOff -- This time the younger hawk dies first.
     event("PLAYER_TOTEM_UPDATE", 2)
     hawkTime = 426
     cast()
@@ -1884,10 +1890,10 @@ test("a hawk killed early clears just its own restricted timer, count and bar", 
     hawkTime = 427
     spawn(2)
     assert(badge.doubleCount.alpha == 1 and badge.lanes[1].label:GetText() == "~5s")
-    zeroDurations[2], zeroDurations[3] = true, true
+    summons[2][1], summons[3][1] = false, false
     event("PLAYER_TOTEM_UPDATE", 3)
     assert(not badge:IsVisible())
-    combat, summons, zeroDurations = false, {}, {}
+    combat, summons = false, {}
 end)
 test("General and Hawk tracker share one draft and dependent controls follow it", function()
     assert(F.applySettings(F.loadSettings({showMinimap=false})))
@@ -1991,5 +1997,206 @@ test("only the original built-in labels are shortened on upgrade", function()
     assert(F.loadSettings(saved).profiles[1].label == "Questing Mode")
     db.profiles[2].label = "Dungeon Mode"
     assert(F.loadSettings(db).profiles[2].label == "Dungeon Mode")
+end)
+test("the first hawk is discovered after an early slot notification without another cast", function()
+    for _, idle in ipairs({false, true}) do
+        assert(F.applySettings(F.loadSettings({showIdleHawks=idle})))
+        local t = F.panel.hawkTracker
+        local function notify(...) t.scripts.OnEvent(t, ...) end
+        summons, hawkTime = {}, 500
+        notify("PLAYER_DEAD")
+        combat = true
+        notify("UNIT_SPELLCAST_SUCCEEDED", "player", secret, secret)
+        notify("PLAYER_TOTEM_UPDATE", 3)
+        assert(t:IsShown() and t.badge:IsShown() == idle)
+        hawkTime = 500.4
+        summons[3] = {true, "Faucon", 500, 18, 123, 1, 1293241}
+        t.scripts.OnUpdate(t, 0.4)
+        assert(t.badge:IsShown() and badgeText(t.badge) == "1/2  18s")
+        hawkTime = 501
+        summons[3] = nil
+        notify("PLAYER_TOTEM_UPDATE", 3)
+        hawkTime = 510
+        t.scripts.OnUpdate(t, 9)
+        assert(t:IsShown() and t.badge:IsShown() == idle)
+        combat = false
+        notify("PLAYER_REGEN_ENABLED")
+        assert(t:IsShown() == idle)
+    end
+end)
+test("an identified first hawk starts even when only its timing or cast is restricted", function()
+    assert(F.applySettings(F.loadSettings({})))
+    local t = F.panel.hawkTracker
+    hawkTime, combat = 600, true
+    t.scripts.OnEvent(t, "PLAYER_DEAD")
+    summons[2] = {true, "Faucon", secret, secret, 123, 1, 1293525}
+    t.scripts.OnEvent(t, "PLAYER_TOTEM_UPDATE", 2)
+    assert(badgeText(t.badge) == "1/2  ~18s")
+    t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293525)
+    assert(badgeText(t.badge) == "1/2  ~18s")
+    hawkTime = 606
+    t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293525)
+    assert(badgeText(t.badge) == "2/2  ~12s · ~18s")
+    summons[2] = nil
+    t.scripts.OnEvent(t, "PLAYER_TOTEM_UPDATE", 2)
+    assert(badgeText(t.badge) == "1/2  ~18s")
+    combat = false
+end)
+test("the visible idle badge recovers a readable first hawk without any usable notification", function()
+    summons, hawkTime = {}, 700
+    assert(F.applySettings(F.loadSettings({showIdleHawks=true})))
+    local t = F.panel.hawkTracker
+    t.scripts.OnEvent(t, "PLAYER_DEAD")
+    summons[1] = {true, "Faucon", 700, 18, 123, 1, 1293241}
+    hawkTime = 701
+    t.scripts.OnUpdate(t, 1)
+    assert(badgeText(t.badge) == "1/2  17s")
+    summons = {}
+end)
+test("two restricted hawks display native timers during the fight with no readable cast", function()
+    ForeverPetModesHawkSlots = nil
+    assert(F.applySettings(F.loadSettings({showIdleHawks=false})))
+    local t = F.panel.hawkTracker
+    local badge = t.badge
+    combat, hawkTime, summons = true, 800, {}
+    t.scripts.OnEvent(t, "PLAYER_REGEN_DISABLED")
+    assert(t:IsShown() and not badge:IsShown())
+    for slot = 2, 3 do
+        summons[slot] = {secretOn, secret, secret, secret, secret, secret, secret}
+        t.scripts.OnEvent(t, "UNIT_SPELLCAST_SUCCEEDED", "player", secret, secret)
+        hawkTime = hawkTime + 1
+        t.scripts.OnUpdate(t, 0.2)
+        assert(badge:IsVisible() and badge.alpha == 1 and badge.lanes[slot - 1].nativeBar.nativeSlot == slot)
+    end
+    assert(badge.doubleCount.alpha == 1 and badge.count.alpha == 0)
+    summons[2][1] = secretOff
+    t.scripts.OnEvent(t, "PLAYER_TOTEM_UPDATE", 2)
+    assert(badge.count.alpha == 1 and badge.doubleCount.alpha == 0)
+    assert(badge.lanes[1].nativeBar.alpha == 0 and badge.lanes[2].nativeBar.alpha == 1)
+    summons[2] = {secret, secret, secret, secret, secret, secret, 999}
+    t.scripts.OnEvent(t, "PLAYER_TOTEM_UPDATE", 2)
+    assert(badge.lanes[1].nativeBar.nativeSlot == 3 and not badge.lanes[2].nativeBar:IsShown())
+    combat, summons = false, {}
+    t.scripts.OnEvent(t, "PLAYER_REGEN_ENABLED")
+    assert(not badge:IsVisible())
+end)
+test("an auto-hidden tracker wakes on combat entry and uses this hunter's observed slots", function()
+    ForeverPetModesHawkSlots = nil
+    assert(F.applySettings(F.loadSettings({showIdleHawks=false})))
+    local tracker = F.panel.hawkTracker
+    local function event(...) tracker.scripts.OnEvent(tracker, ...) end
+    hawkTime = 900
+    summons = {[1]={true,"Guardian",900,18,12,1,1293248}, [4]={true,"Guardian",900,18,12,1,1312639}}
+    event("PLAYER_ENTERING_WORLD")
+    assert(badgeText(tracker.badge) == "2/2  18s · 18s")
+    summons = {}
+    event("PLAYER_ENTERING_WORLD")
+    assert(not tracker:IsShown())
+    SlashCmdList.FOREVERPETMODES("hawkdebug")
+    event("PLAYER_REGEN_DISABLED") -- Lockdown has not switched yet.
+    assert(tracker:IsShown() and not tracker.badge:IsShown())
+    combat = true
+    for _, slot in ipairs({1, 4}) do
+        summons[slot] = {secretOn, secret, secret, secret, secret, secret, secret}
+        hawkTime = hawkTime + 1
+        tracker.scripts.OnUpdate(tracker, 1)
+    end
+    assert(tracker.badge.lanes[1].nativeBar.nativeSlot == 1 and tracker.badge.lanes[2].nativeBar.nativeSlot == 4)
+    assert(tracker.badge.doubleCount.alpha == 1)
+    combat, summons = false, {}
+    event("PLAYER_REGEN_ENABLED")
+    local report = ForeverPetModesHawkReport
+    assert(report.finished and not report.interrupted)
+    assert(table.concat(report.events, "\n"):find("native:1,native:4", 1, true))
+    local size = #report.events
+    event("PLAYER_ENTERING_WORLD")
+    assert(#report.events == size)
+end)
+test("a combat reload can show hawks before the secure pet panel exists", function()
+    local instance = {db=F.loadSettings({})}
+    assert(loadfile("ForeverPetModes/Hawks.lua"))("ForeverPetModes", instance)
+    combat, hawkTime = true, 950
+    summons[1] = {true, "Guardian", 949, 18, 12, 1, 1312637}
+    instance.configureHawks(nil, true)
+    combat = false
+    instance.panel = F.panel
+    local original = F.panel.hawkTracker
+    instance.configureHawks(instance.panel, true)
+    local badge = instance.panel.hawkTracker.badge
+    assert(badgeText(badge) == "1/2  17s" and badge.lastPoint[2] == F.panel.bg)
+    F.panel.hawkTracker, summons = original, {}
+end)
+test("missing native durations keep the first and second cast timers running in combat", function()
+    ForeverPetModesHawkSlots = {3, 2}
+    assert(F.applySettings(F.loadSettings({showIdleHawks=true})))
+    local t = F.panel.hawkTracker
+    local function event(...) t.scripts.OnEvent(t, ...) end
+    local duration = GetTotemDuration
+    GetTotemDuration = function() return nil end
+    summons, hawkTime = {}, 1000
+    event("PLAYER_ENTERING_WORLD")
+    SlashCmdList.FOREVERPETMODES("hawkdebug")
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241)
+    combat = true
+    for slot = 1, GetNumTotemSlots() do
+        summons[slot] = {secretOff, secret, secret, secret, secret, secret, secret}
+    end
+    event("PLAYER_REGEN_DISABLED")
+    assert(badgeText(t.badge) == "1/2  ~18s")
+    hawkTime = 1000.1
+    summons[2][1] = secretOn
+    event("PLAYER_TOTEM_UPDATE", 2)
+    assert(t.badge.count.alpha == 1 and t.badge.lanes[1].label:GetText() == "~18s")
+    hawkTime = 1006.5
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241)
+    assert(t.badge.doubleCount.alpha == 1)
+    hawkTime = 1007.5
+    summons[3][1] = secretOn
+    event("PLAYER_TOTEM_UPDATE", 3)
+    assert(t.badge.doubleCount.alpha == 1)
+    assert(t.badge.lanes[1].label:GetText() == "~11s" and t.badge.lanes[2].label:GetText() == "~17s")
+    combat, summons, GetTotemDuration = false, {}, duration
+    event("PLAYER_REGEN_ENABLED")
+    assert(ForeverPetModesHawkReport.finished and not ForeverPetModesHawkReport.interrupted)
+end)
+test("combat exit preserves each hawk's countdown while adopting WoW's expiry", function()
+    assert(F.applySettings(F.loadSettings({showIdleHawks=true})))
+    local t = F.panel.hawkTracker
+    local function event(...) t.scripts.OnEvent(t, ...) end
+    hawkTime, summons = 1100, {}
+    event("PLAYER_ENTERING_WORLD")
+    combat = true
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241)
+    hawkTime = 1101
+    summons[2] = {secretOn, secret, secret, secret, secret, secret, secret}
+    event("PLAYER_TOTEM_UPDATE", 2)
+    hawkTime = 1106
+    event("UNIT_SPELLCAST_SUCCEEDED", "player", secret, 1293241)
+    hawkTime = 1107
+    summons[3] = {secretOn, secret, secret, secret, secret, secret, secret}
+    event("PLAYER_TOTEM_UPDATE", 3)
+    hawkTime = 1110
+    t.scripts.OnUpdate(t, 0.2)
+    local lanes = t.badge.lanes
+    assert(lanes[1].label:GetText() == "~8s" and lanes[2].label:GetText() == "~14s")
+    local width1, width2 = lanes[1].fill.layoutWidth, lanes[2].fill.layoutWidth
+    combat = false
+    summons[2] = {true,"Hawk",1101,18,123,1,1293248}
+    summons[3] = {true,"Hawk",1107,18,123,1,1312637}
+    event("PLAYER_REGEN_ENABLED")
+    assert(badgeText(t.badge) == "2/2  8s · 14s")
+    assert(lanes[1].fill.layoutWidth <= width1 and lanes[2].fill.layoutWidth <= width2)
+    hawkTime = 1112
+    t.scripts.OnUpdate(t, 2)
+    assert(badgeText(t.badge) == "2/2  7s · 13s")
+    hawkTime = 1118.5
+    t.scripts.OnUpdate(t, 6.5)
+    assert(badgeText(t.badge) == "2/2  1s · 7s")
+    hawkTime = 1119
+    summons[2] = {true,"Hawk",1119,18,123,1,1293248}
+    event("PLAYER_TOTEM_UPDATE", 2)
+    assert(badgeText(t.badge) == "2/2  6s · 18s")
+    summons = {}
+    event("PLAYER_ENTERING_WORLD")
 end)
 print(count .. " tests passed")

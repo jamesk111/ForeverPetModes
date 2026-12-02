@@ -11,9 +11,9 @@ Manage hunter pet profiles, commands, health and feeding in **World of Warcraft:
 
 Turn off Growl on the pet bar while still in Defensive and both buttons lose their highlight. Select Passive and Dungeon lights up. If you configure two identical profiles, both highlight when their rules match.
 
-## Install v0.4.2
+## Install v0.4.3
 
-1. Download **ForeverPetModes-v0.4.2.zip** from the [release](https://github.com/jamesk111/ForeverPetModes/releases/tag/v0.4.2).
+1. Download **ForeverPetModes-v0.4.3.zip** from the [release](https://github.com/jamesk111/ForeverPetModes/releases/tag/v0.4.3).
 2. Close WoW and extract the ZIP into `World of Warcraft/_forever_/Interface/AddOns/`. The resulting file path should end in `AddOns/ForeverPetModes/ForeverPetModes.toc`.
 3. Start Forever, enable **Forever Pet Modes** in the AddOns list and log in. Summon a pet. Place its stance controls and Growl on the Blizzard pet action bar.
 4. Click a profile with the left mouse button and no modifier keys, outside combat. Hover to preview the target stance and autocast settings. Read the live stance and each ability’s ON/OFF indicator beneath the buttons. Type `/fpm status` to inspect the current stance, spell IDs, autocast values and profile matches.
@@ -87,12 +87,14 @@ From the repository root with Lua 5.1 and Python 3 installed, run
 ```bash
 lua5.1 tests/run.lua
 python3 -m unittest discover -s tests
-python3 tools/package.py 0.4.2
+python3 tools/package.py 0.4.3
 ```
 
 The packager expects the version in the checked-out TOC and writes the ZIP to `dist/`. There are no runtime dependencies beyond the game client.
 
 ## Troubleshooting and shutdown
+
+If both hawk timers appear late, type `/fpm hawkdebug` before the pull. Summon the hawks and type `/reload` after combat to save the report. It records tracker events, slot availability and display choices for that fight in the character’s ForeverPetModes.lua SavedVariables file. Restricted fields are recorded as “restricted.”
 
 - **Missing from the AddOns list.** Check the Forever folder and exact TOC path above. Fully restart the client after adding a new addon. Compare the installed interface using `/run print(select(4, GetBuildInfo()))`.
 - **Panel missing.** Open `/fpm`, check Hunters only, no-pet, combat and instance visibility, or stage a reset and save.

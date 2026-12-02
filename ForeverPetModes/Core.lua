@@ -14,8 +14,11 @@ function F.refresh()
 end
 
 local function updateDisplay()
-    if InCombatLockdown() then return end
     local _, class = UnitClass("player")
+    if InCombatLockdown() then
+        if not F.panel and class == "HUNTER" then F.configureHawks(nil, true) end
+        return
+    end
     F.classVisible = not F.db.huntersOnly or class == "HUNTER"
     F.updateMinimap()
     if not F.classVisible then
@@ -65,6 +68,8 @@ local function command(message)
             local diff = F.differences(p, s)
             F.say(p.label .. ": " .. (#diff == 0 and "active" or table.concat(diff, " ")))
         end
+    elseif message:lower():match("^%s*hawkdebug%s*$") then
+        F.recordHawkFight()
     elseif message:lower():match("^%s*hawks%s*$") then
         F.toggleHawks()
     elseif message:lower():match("^%s*movehawks%s*$") and not InCombatLockdown() then

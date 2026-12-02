@@ -3,9 +3,9 @@
 ## Title: Forever Pet Modes
 ## Notes: Pet stance and autocast profiles for WoW: Forever.
 ## OptionalDeps: LibDataBroker-1.1, LibDBIcon-1.0, EnhanceQoL
-## Version: 0.4.2
+## Version: 0.4.3
 ## SavedVariables: ForeverPetModesDB
-## SavedVariablesPerCharacter: ForeverPetModesLastPet
+## SavedVariablesPerCharacter: ForeverPetModesLastPet, ForeverPetModesHawkSlots, ForeverPetModesHawkReport
 Defaults.lua
 PetState.lua
 Profiles.lua

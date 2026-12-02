@@ -1,5 +1,31 @@
 # Changelog
 
+## v0.4.3
+
+- The hawk tracker starts counting from your first successful summon and learns which two slots your hunter uses. If WoW takes a moment to supply a timer, the estimated countdown keeps running.
+- Leaving combat keeps each hawk’s seconds and progress bar from jumping upward when WoW confirms its expiry. A new hawk gets a fresh countdown, including when it replaces one in the same slot.
+- The tracker can start during a combat reload, even before the main pet panel appears. If a timer looks wrong, type `/fpm hawkdebug` before a fight and `/reload` afterward to save a local diagnostic report.
+
+In-game testing confirmed hawk casts were tracked during combat. Automated tests cover the countdown transition at combat exit.
+
+## v0.4.3-preview.3 · Local preview
+
+- When combat ends, each hawk’s seconds and progress bar hold briefly if its confirmed expiry is later than the estimate. Recasting into the same slot starts a fresh countdown.
+- A successful hawk cast keeps its estimated countdown when WoW has yet to supply a timer for the summon slot. An empty slot can no longer interrupt the other hawk’s countdown.
+
+## v0.4.3-preview.2 · Local preview
+
+- The tracker remembers the summon slots used by each hunter and uses WoW’s occupied-slot indicator for combat countdowns. It recognizes three additional Summon Hawk spell IDs.
+- An empty tracker wakes as soon as combat begins. Reloading during a fight can start the tracker before the main pet panel is available.
+- Use `/fpm hawkdebug` before a pull to record one fight locally when troubleshooting delayed timers.
+
+## v0.4.3-preview.1 · Local preview
+
+- During combat, the tracker can display WoW’s native timers for the two hunter hawk slots even when the game hides both cast IDs. Each slot’s countdown, bar and count respond during the fight.
+
+- The first hawk can appear when WoW fills in its summon slot after the initial notification. The tracker briefly rechecks an empty slot even while the badge is hidden.
+- A slot that identifies a hawk before its timing is available starts an estimated countdown. A matching cast arriving immediately afterward keeps the same timer.
+
 ## v0.4.2
 
 - The hawk tracker can stay visible when the main pet panel is hidden. Type `/fpm hawks` to toggle it, or choose **Show empty hawk tracker** to keep it visible at 0/2.

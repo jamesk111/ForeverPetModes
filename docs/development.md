@@ -8,7 +8,7 @@ Clone the repository, change to its root and install Lua 5.1 and Python 3. The g
 for file in ForeverPetModes/*.lua; do luac5.1 -p "$file" || exit 1; done
 lua5.1 tests/run.lua
 python3 -m unittest discover -s tests
-python3 tools/package.py 0.4.2
+python3 tools/package.py 0.4.3
 ```
 
 The harness loads modules through the TOC, supplies fixture pet slots and fires events through the addon frame. It checks localization and ranks, manual transitions, partial failure feedback, pre-click slot reordering, missing/dead pets, restricted values, combat guards, profile parsing, persistence and staged settings changes. The harness inspects macro strings. Blizzard's protected execution, actual event delivery and visual rendering require the game.
