@@ -6,6 +6,7 @@ local playerClass, cursorX, cursorY, mapShape = "HUNTER", 0, 0, "ROUND"
 local strict = { SetAttribute=true, SetSize=true, SetPoint=true, ClearAllPoints=true, SetScale=true,
     StartMoving=true, StopMovingOrSizing=true, Show=true, Hide=true }
 local methods = {}
+function CreateColor(r, g, b, a) return {r=r, g=g, b=b, a=a} end
 local uiScale, unitsPerPixel = 1, 1
 function methods:SetScale(scale) assert(not (combat and self.protected)) self.scale = scale end
 function methods:GetEffectiveScale() return (self.scale or 1) * uiScale end
@@ -43,6 +44,7 @@ function methods:CreateLine() return widget("Line", self) end
 function methods:GetStatusBarTexture() return widget("Texture", self) end
 function methods:SetAtlas(atlas) self.atlas = atlas end
 function methods:SetRotation(angle) self.rotation = angle end
+function methods:SetHighlightTexture(tex) self.highlightTexture = tex end
 function methods:CreateFontString()
     local font = widget("FontString", self)
     self.fonts = self.fonts or {}
@@ -54,7 +56,14 @@ function methods:SetTimerDuration(duration, _, direction)
     assert(direction == Enum.StatusBarTimerDirection.RemainingTime)
     self.nativeSlot = duration.slot
 end
-function methods:SetFormattedText(format, value)
+function methods:SetFormattedText(format, value, maximum)
+    if format == "%d / %d" then
+        self.nativeNumbers = {value, maximum}
+        if not issecretvalue(value) and not issecretvalue(maximum) then
+            self.textValue = string.format(format, value, maximum)
+        end
+        return
+    end
     assert(format == "%.0fs" and issecretvalue(value))
 end
 function methods:SetAlpha(value) self.alpha = value end
@@ -188,6 +197,7 @@ test("login builds profiles and matches a localized higher rank", function()
         if w.profile == dungeon then dungeonButton = w end
     end
     assert(soloButton.mark.shown and not dungeonButton.mark.shown)
+    assert(soloButton.selection.shown and not dungeonButton.selection.shown)
     local macro = soloButton.attributes.macrotext1
     assert(macro == "/click [@pet,exists,nodead,nocombat,nomod] PetActionButton5\n/petautocaston [@pet,exists,nodead,nocombat,nomod] Knurren")
     assert(dungeonButton.attributes.macrotext1:find("/petautocastoff", 1, true))
@@ -199,6 +209,7 @@ test("manual partial and complete changes repaint on coalesced events", function
     assert(#callbacks == 1)
     flush()
     assert(not soloButton.mark.shown and not dungeonButton.mark.shown)
+    assert(not soloButton.selection.shown and not dungeonButton.selection.shown)
     slots[5][4], slots[10][4] = false, true
     event("PET_BAR_UPDATE")
     flush()
@@ -871,9 +882,9 @@ test("the pet badge leads the command column and the profile footer stays in pla
         end
     end
     assert(F.panel.moodIcon.lastPoint[1] == "TOPLEFT")
-    assert(F.panel.status.lastPoint[2] == 0)
+    assert(F.panel.status.lastPoint[2] == 4)
     d.showHappiness = false
-    assert(F.applySettings(d) and F.panel.status.lastPoint[2] == 0)
+    assert(F.applySettings(d) and F.panel.status.lastPoint[2] == 4)
 end)
 test("Follow and profiles use the configured border thickness", function()
     local d = F.copy(F.db)
@@ -917,63 +928,43 @@ test("border insets use whole screen pixels after zoom, UI scale and resolution 
     check(0)
     uiScale, unitsPerPixel = 1, 1
 end)
-test("divider collapses only the pet controls and survives settings save and reload", function()
+test("the header switches to the compact strip and restores the full panel", function()
     local d = F.loadSettings({})
-    d.showRecall = true
+    d.showHappiness, d.showRecall = true, true
     assert(F.applySettings(d))
-    local p, m = F.panel, F.panelMetrics
-    local expanded, left = p.layoutWidth, p.contentWidth
-    local arrow = p.divider.arrow
-    assert(arrow.atlas == "common-icon-forwardarrow" and arrow.rotation == math.pi)
-    assert(arrow.layoutWidth < p.divider.layoutWidth)
-    local leftEdge = p.lastPoint[4] - expanded / 2
-    assert(p.moodIcon.lastPoint[3] - m.moodSize - m.gap == p.commands[2].lastPoint[3])
+    local p = F.panel
+    local width, height = p.layoutWidth, p.layoutHeight
+    local left = p.lastPoint[4] - width / 2
+    assert(p.settingsButton.shown and p.bears.shown and p.stanceControl.shown)
     assert(p.moodIcon.lastPoint[2] == p.commands[1].lastPoint[2])
-    assert(p.footer.lastPoint[2] == m.padding and p.status.layoutWidth == left)
-    assert(p.commands[1].lastPoint[2] == m.padding + left + m.gap * 2 + m.dividerWidth)
     F.openSettings()
-    p.divider.scripts.OnClick()
-    assert(p.divider.shown and p.layoutWidth < expanded and p.contentWidth == left)
-    assert(arrow.rotation == 0)
-    assert(p.lastPoint[4] - p.layoutWidth / 2 == leftEdge)
-    assert(not p.moodIcon.shown and not p.commands[2].shown and p.status.shown)
+    p.viewToggle.scripts.OnClick()
+    assert(p.compact and p.layoutHeight < height and p.layoutWidth / p.layoutHeight > 4)
+    assert(p.lastPoint[4] - p.layoutWidth / 2 == left)
+    assert(p.moodIcon.shown and p.chips[1].shown and not p.chips[1].text.shown)
+    assert(not p.commands[2].shown and not p.status.shown and not p.stanceControl.shown)
+    assert(not p.bears.shown and not p.settingsButton.shown and not p.resizeGrip.shown)
+    assert(p.compactSkillsX >= p.moodIcon.lastPoint[2] + p.moodIcon.layoutWidth)
+    assert(p.compactSkillsX + p.compactSkillsWidth < p.layoutWidth - p.viewToggle.layoutWidth)
     press("Save")
     assert(F.applySettings(F.loadSettings(ForeverPetModesDB)) and F.db.petControlsCollapsed)
     combat = true
-    p.divider.scripts.OnClick()
-    assert(F.db.petControlsCollapsed)
+    p.viewToggle.scripts.OnClick()
+    assert(p.compact)
     combat = false
-    p.divider.scripts.OnClick()
-    assert(not F.db.petControlsCollapsed and p.commands[2].shown and p.moodIcon.shown and p.layoutWidth == expanded)
-    assert(arrow.rotation == math.pi)
-    d = F.copy(F.db)
-    d.showRecall, d.showHappiness = false, false
-    assert(F.applySettings(d) and not p.divider.shown and p.layoutWidth == left + m.padding * 2)
+    p.viewToggle.scripts.OnClick()
+    assert(not p.compact and p.layoutWidth == width and p.layoutHeight == height)
+    assert(p.moodIcon.shown and p.commands[2].shown and p.stanceControl.shown and p.chips[1].text.shown)
 end)
-test("folded profiles fill the panel and the header keeps separate move and expand targets", function()
-    local p, m = F.panel, F.panelMetrics
-    for _, title in ipairs({false, true}) do
-        for _, locked in ipairs({false, true}) do
-            local d = F.loadSettings({})
-            d.title, d.locked, d.showRecall = title, locked, true
-            d.columnWidth = 110
-            assert(F.applySettings(d))
-            local width, height = p.layoutWidth, p.layoutHeight
-            local footerY = p.footer.lastPoint[3]
-            p.divider.scripts.OnClick()
-            assert(p.layoutWidth == p.contentWidth + 2 * m.padding)
-            assert(p.layoutHeight == height and p.footer.lastPoint[3] == footerY)
-            assert(p.divider.shown and p.divider.lastPoint[1] == "TOPRIGHT")
-            assert(p.divider.layoutHeight == p.dragStrip.layoutHeight)
-            assert(not p.divider.upperRail.shown and not p.divider.lowerRail.shown)
-            assert(p.dragStrip.lastPoint[4] == -p.divider.layoutWidth)
-            assert(p.title.layoutWidth <= p.layoutWidth - p.divider.layoutWidth)
-            assert(p.dragStrip.shown == not locked and p.resizeGrip.shown == not locked)
-            p.divider.scripts.OnClick()
-            assert(p.layoutWidth == width and p.layoutHeight == height)
-            assert(p.divider.lastPoint[1] == "BOTTOMLEFT" and p.dragStrip.lastPoint[4] == 0)
-            assert(p.divider.upperRail.shown and p.divider.lowerRail.shown)
-        end
+test("the compact paw gutter stays usable separately from the expand button", function()
+    local p = F.panel
+    for _, locked in ipairs({false, true}) do
+        local d = F.loadSettings({})
+        d.title, d.locked, d.petControlsCollapsed = false, locked, true
+        assert(F.applySettings(d))
+        assert(p.dragStrip.shown == not locked and p.dragStrip.layoutWidth >= 20)
+        assert(p.viewToggle.shown and p.viewToggle.lastPoint[1] == "TOPRIGHT" and not p.title.shown)
+        assert(p.crest.lastPoint[2] == p and p.crest.layoutWidth <= p.dragStrip.layoutWidth)
     end
 end)
 test("pet details include identity, vitals and unpinned autocasts and omit unreadable data", function()
@@ -1017,10 +1008,10 @@ test("pet badge fits both lines inside the face height and refreshes identity wi
     assert(name.lastPoint[2] == level.lastPoint[2] and name.lastPoint[3] == 0)
     assert(-level.lastPoint[3] == name.layoutHeight)
     assert(name.layoutHeight + level.layoutHeight == face.layoutHeight and badge.layoutHeight == face.layoutHeight)
-    assert(name.lastPoint[2] + name.layoutWidth == badge.layoutWidth)
-    assert(badge.health.lastPoint[2] == badge and badge.health.lastPoint[3] == "TOPLEFT")
-    assert(level.layoutWidth + F.panelMetrics.gap + badge.health.layoutWidth == name.layoutWidth)
-    assert(badge.health.layoutHeight == 5 and badge.health.layoutHeight <= level.layoutHeight)
+    assert(name.lastPoint[2] + name.layoutWidth + F.panelMetrics.gap + badge.health.layoutWidth == badge.layoutWidth)
+    assert(badge.health.lastPoint[2] == name and badge.xp.lastPoint[2] == level)
+    assert(name.layoutWidth == level.layoutWidth and badge.health.layoutWidth >= 98)
+    assert(badge.health.layoutHeight == 14 and badge.health.layoutHeight <= level.layoutHeight)
     local newName, newLevel = "Bear", 29
     local oldName, oldLevel = UnitName, UnitLevel
     UnitName = function() return newName end
@@ -1217,7 +1208,7 @@ test("the compact player layout aligns identity, commands and care as rows are t
     C_Spell.GetSpellName = original
     C_SpellBook.IsSpellKnown = function() return false end
 end)
-test("folding changes width alone with care, commands and badge in every combination", function()
+test("compact mode removes commands and care and honors badge visibility in every combination", function()
     local d = F.loadSettings({})
     local original, known = C_Spell.GetSpellName, C_SpellBook.IsSpellKnown
     C_Spell.GetSpellName = function(id) return id == 883 and "Call Pet" or original(id) end
@@ -1234,8 +1225,8 @@ test("folding changes width alone with care, commands and badge in every combina
                 assert((p.condition:find("[nopet] hide", 1, true) == nil) == care)
                 d.petControlsCollapsed = true
                 assert(F.applySettings(d))
-                assert(p.layoutHeight == height and p.footer.layoutHeight == footer)
-                assert((p.layoutWidth < width) == (care or commands or badge))
+                assert(p.layoutHeight < height and not p.careRow.shown and not p.commands[2].shown)
+                assert(p.moodIcon.shown == badge and p.viewToggle.shown)
             end
         end
     end
@@ -1358,7 +1349,7 @@ test("pet XP fills below health, updates on player pet XP events and hides when 
     event("UNIT_PET_EXPERIENCE", "player")
     flush()
     assert(badge.xp.shown and badge.xp.maximum == 600 and badge.xp.value == 0)
-    assert(badge.xp.layoutWidth == badge.health.layoutWidth and badge.xp.lastPoint[2] == badge.health)
+    assert(badge.xp.layoutWidth == badge.health.layoutWidth and badge.xp.lastPoint[2] == badge.petLevel)
     current = 250
     event("UNIT_PET_EXPERIENCE", "player")
     flush()
@@ -1417,7 +1408,7 @@ test("summon card uses the current stable portrait and remembers this character'
     assert(card.text:GetText() == "Call Pet")
     UnitName, exists, C_StableInfo = previousName, true, nil
 end)
-test("spare height separates status groups and yields to wrapping without shifting them on collapse", function()
+test("spare height separates expanded status groups and yields to wrapping", function()
     local originalName, known, indicatorRows = C_Spell.GetSpellName, C_SpellBook.IsSpellKnown, F.indicatorRows
     C_Spell.GetSpellName = function(id) return id == 136 and "Mend Pet" or originalName(id) end
     C_SpellBook.IsSpellKnown = function(id) return id == 136 end
@@ -1432,8 +1423,6 @@ test("spare height separates status groups and yields to wrapping without shifti
     assert(p.abilities.lastPoint[2] == p.status and p.abilities.lastPoint[5] == -(m.gap + inset))
     assert(p.chips[1].parent == p.abilities and p.chips[1].y == p.chips[2].y)
     assert(height == p.petColumnBottom + m.gripSize)
-    d.petControlsCollapsed = true
-    assert(F.applySettings(d) and p.layoutHeight == height and p.statusInset == inset)
     for i = 3, 8 do rows[i] = {name="Long ability name " .. i, spell={on=true}, rules={}} end
     F.refresh()
     assert(p.statusInset == 0 and p.layoutHeight > height)
@@ -1603,9 +1592,11 @@ test("resize grip preserves the top left, reflows skills and saves size across f
     grip.scripts.OnDragStop(grip)
     assert(not grip.scripts.OnUpdate)
     F.togglePetControls()
-    assert(p.layoutHeight == h + 60 and p.layoutWidth < w + 200 and p.contentWidth == col + 200)
+    assert(p.layoutHeight < h + 60 and not p.resizeGrip.shown)
     assert(F.applySettings(F.loadSettings(ForeverPetModesDB)))
     assert(F.db.columnWidth == col + 200 and F.db.minPanelHeight == h + 60)
+    F.togglePetControls()
+    assert(p.layoutHeight == h + 60 and p.contentWidth == col + 200)
     grip.scripts.OnClick(grip, "RightButton")
     assert(p.contentWidth == col and p.layoutHeight == h)
     grip.scripts.OnDragStart(grip)
@@ -1671,7 +1662,7 @@ test("hawk badge reconciles actual summons, cast order, death and reloading in e
     assert(badge.lanes[1].fill.layoutWidth < badge.lanes[2].fill.layoutWidth)
     assert(p.layoutWidth == width and p.layoutHeight == height)
     d.petControlsCollapsed = true
-    assert(F.applySettings(d) and p.layoutHeight == height and text() == "2/2  12s · 18s")
+    assert(F.applySettings(d) and p.compact and text() == "2/2  12s · 18s")
     summons[3] = {true, "Unrelated summon", 107, 20, 789, 1, 456}
     notify("PLAYER_TOTEM_UPDATE", 3)
     assert(text() == "1/2  18s")
@@ -2113,7 +2104,7 @@ test("an auto-hidden tracker wakes on combat entry and uses this hunter's observ
     assert(#report.events == size)
 end)
 test("a combat reload can show hawks before the secure pet panel exists", function()
-    local instance = {db=F.loadSettings({})}
+    local instance = {db=F.loadSettings({}), surfaceGradient=F.surfaceGradient, skinTexture=F.skinTexture}
     assert(loadfile("ForeverPetModes/Hawks.lua"))("ForeverPetModes", instance)
     combat, hawkTime = true, 950
     summons[1] = {true, "Guardian", 949, 18, 12, 1, 1312637}
@@ -2199,4 +2190,309 @@ test("combat exit preserves each hawk's countdown while adopting WoW's expiry", 
     summons = {}
     event("PLAYER_ENTERING_WORLD")
 end)
+test("the pet portrait refreshes on swaps and leaves restricted and missing pets a fallback", function()
+    assert(F.applySettings(F.loadSettings({})))
+    local badge, portraits = F.panel.moodIcon, 0
+    local original = SetPortraitTexture
+    SetPortraitTexture = function(texture, unit)
+        if texture == badge.portrait then
+            assert(unit == "pet")
+            portraits = portraits + 1
+        end
+    end
+    event("UNIT_PORTRAIT_UPDATE", "pet")
+    flush()
+    assert(portraits == 1 and badge.portrait.shown and badge.texture.layoutWidth < badge.layoutHeight)
+    F.refresh()
+    assert(portraits == 1)
+    event("UNIT_PET", "player")
+    flush()
+    assert(portraits == 2)
+    exists = secret
+    F.refresh()
+    assert(not badge.portrait.shown and badge.texture.layoutWidth == badge.layoutHeight)
+    exists = false
+    F.refresh()
+    assert(not badge.portrait.shown and badge.info.shown)
+    SetPortraitTexture, exists = original, true
+end)
+test("compact commands give long shortcuts priority and keep their full click targets", function()
+    local d = F.loadSettings({})
+    d.width, d.height, d.columnWidth = 75, 32, 159
+    assert(F.applySettings(d))
+    local p, attack = F.panel, F.panel.commands[1]
+    local width, height = attack.layoutWidth, attack.layoutHeight
+    F.paintPetCommands(p, {commandKeys={attack="F6"}})
+    assert(attack.glyph.shown and attack.text.shown and attack.hotkey:GetText() ~= "")
+    assert(attack.keycap.shown and attack.capRim.shown and attack.keycap.layoutWidth <= width)
+    F.paintPetCommands(p, {commandKeys={attack="CTRL-SHIFT-ALT-F12"}})
+    assert(not attack.glyph.shown and attack.hotkey:GetText() ~= "")
+    assert(attack.layoutWidth == width and attack.layoutHeight == height)
+    F.paintPetCommands(p, {commandKeys={}})
+    assert(attack.hotkey:GetText() == "" and not attack.keycap.shown and not attack.capRim.shown)
+    attack.hotkey.GetText = function() return nil end
+    F.layout()
+    assert(not attack.keycap.shown and not attack.capRim.shown)
+    attack.hotkey.GetText = nil
+    d.icons = true
+    assert(F.applySettings(d) and not attack.glyph.shown and attack.icon.shown and not attack.text.shown)
+    d.icons, d.height = false, 20
+    assert(F.applySettings(d) and not attack.glyph.shown and attack.text.shown)
+end)
+test("the gilt skin upgrades only the previous standard opacity once", function()
+    assert(F.loadSettings({}).opacity == 0.95)
+    local upgraded = F.loadSettings({opacity=0.78})
+    assert(upgraded.opacity == 0.95)
+    upgraded.opacity = 0.78
+    assert(F.loadSettings(upgraded).opacity == 0.78)
+    assert(F.loadSettings({opacity=0.4}).opacity == 0.4)
+    assert(F.loadSettings({opacity=0}).opacity == 0)
+end)
+test("pet meter values follow health and XP, support native combat display and save the player's choice", function()
+    assert(F.applySettings(F.loadSettings({})))
+    local badge = F.panel.moodIcon
+    local oldXP, oldHealth = GetPetExperience, UnitHealth
+    GetPetExperience = function() return 0, 14650 end
+    F.refresh()
+    assert(badge.health.amount:GetText() == "334 / 500" and badge.xp.amount:GetText() == "0 / 14650")
+    assert(badge.health.amount.shown and badge.xp.amount.shown)
+    UnitHealth = function() return secret end
+    F.refresh()
+    assert(badge.health.amount.nativeNumbers[1] == secret and badge.health.amount.shown)
+    UnitHealth = oldHealth
+    F.openSettings()
+    press("Pet controls")
+    local toggle = fieldControl("Show health and XP numbers", "CheckButton")
+    assert(toggle.checked)
+    toggle.scripts.OnClick(toggle)
+    press("Save")
+    assert(not F.loadSettings(ForeverPetModesDB).showPetNumbers)
+    assert(badge.health.shown and badge.xp.shown and not badge.health.amount.shown and not badge.xp.amount.shown)
+    assert(badge.health.layoutHeight == 7 and badge.xp.layoutHeight == 5)
+    GetPetExperience = oldXP
+end)
+test("profile captions share a fitting font size and keep room for both indicators across resizes", function()
+    local d = F.loadSettings({})
+    d.width, d.height, d.columnWidth = 75, 32, 159
+    assert(F.applySettings(d))
+    local probe, caption = F.panel.profileMeasure, dungeonButton.text
+    local function setHeight(self, h) self.fontHeight = h end
+    local function measure(self)
+        local em = 0
+        for c in self:GetText():gmatch(".") do
+            em = em + (c == "W" and 0.95 or c == "i" and 0.24 or 0.67)
+        end
+        return math.ceil(self.fontHeight * em)
+    end
+    local fonts = {probe, caption, soloButton.text}
+    for _, font in ipairs(fonts) do
+        font.SetFontHeight, font.GetUnboundedStringWidth = setHeight, measure
+    end
+    local function check()
+        F.layout(true)
+        assert(soloButton.text.fontHeight == caption.fontHeight)
+        assert(soloButton.text:GetUnboundedStringWidth() + 2 <= soloButton.text.layoutWidth)
+        assert(caption:GetText() == d.profiles[2].label)
+        assert(caption:GetUnboundedStringWidth() + 2 <= caption.layoutWidth)
+        local center = dungeonButton.layoutWidth / 2 + caption.lastPoint[2]
+        assert(center - caption.layoutWidth / 2 > dungeonButton.mark.lastPoint[2] + dungeonButton.mark.layoutWidth)
+        assert(center + caption.layoutWidth / 2 < dungeonButton.layoutWidth - 3 - F.panel.warningMeasure:GetUnboundedStringWidth())
+    end
+    d.columnWidth = 110
+    check()
+    local compact = caption.fontHeight
+    d.columnWidth = 240
+    check()
+    assert(caption.fontHeight == 14 and caption.fontHeight > compact)
+    d.profiles[2].label, d.columnWidth = string.rep("W", 40), 110
+    check()
+    assert(caption.fontHeight == 10 and F.panel.contentWidth > d.columnWidth)
+    d.profiles[2].label, d.columnWidth = "Dungeon", 240
+    check()
+    assert(caption.fontHeight == 14)
+    d.columnWidth = 110
+    d.icons = true
+    F.layout(true)
+    assert(not caption:IsShown() and F.panel.contentWidth == 110)
+    for _, font in ipairs(fonts) do
+        font.SetFontHeight, font.GetUnboundedStringWidth = nil, nil
+    end
+end)
+test("direct autocast rechecks the live spell, leaves stance and profiles alone and clears stale actions", function()
+    local d = F.loadSettings({})
+    assert(F.applySettings(d))
+    local savedSlots = slots
+    slots = {
+        [4]={"Knurren", nil, false, false, true, true, 14916},
+        [5]={"PET_MODE_DEFENSIVE", nil, true, true},
+        [9]={"PET_MODE_PASSIVE", nil, true, false},
+    }
+    F.refresh()
+    local p = F.panel
+    local button = p.chips[1].action
+    local function prepare() button.scripts.PreClick(button) return button.attributes.macrotext1 end
+    assert(prepare() == "/petautocastoff [@pet,exists,nodead,nocombat,nomod] Knurren")
+    slots[4][6] = false
+    button.scripts.PostClick(button)
+    assert(not soloButton.mark.shown and not dungeonButton.mark.shown and p.chips[1].value:GetText() == "OFF")
+    assert(d.profiles[1].rules[1].on and not d.profiles[2].rules[1].on)
+    assert(prepare() == "/petautocaston [@pet,exists,nodead,nocombat,nomod] Knurren")
+    combat = true
+    assert(prepare():find("nocombat", 1, true))
+    combat = false
+    slots[4] = nil
+    assert(not prepare() and not button.attributes.type1)
+    slots[4] = {"Bad/Name", nil, false, false, true, false, 14916}
+    assert(not prepare())
+    slots[4][1] = string.rep("W", 255)
+    assert(not prepare())
+    slots, dead = savedSlots, true
+    assert(not prepare())
+    dead = false
+    F.refresh()
+end)
+test("the stance picker targets only a present native stance and rechecks its slot at click time", function()
+    local d, savedSlots = F.loadSettings({}), slots
+    slots = {
+        [4]={"Knurren", nil, false, false, true, true, 14916},
+        [5]={"PET_MODE_DEFENSIVE", nil, true, true},
+        [9]={"PET_MODE_PASSIVE", nil, true, false},
+    }
+    assert(F.applySettings(d))
+    local p = F.panel
+    p.stanceControl.scripts.OnClick()
+    local menu = p.stanceMenu
+    local defensive, passive, assist = unpack(menu.choices)
+    assert(menu.shown and not defensive.enabled and passive.enabled and not assist.shown)
+    slots[8], slots[9] = slots[9], nil
+    passive.scripts.PreClick(passive)
+    assert(passive.attributes.macrotext1 == "/click [@pet,exists,nodead,nocombat,nomod] PetActionButton8")
+    slots[5][4], slots[8][4] = false, true
+    passive.scripts.PostClick(passive)
+    assert(not menu.shown and p.status:GetText():find("Passive", 1, true))
+    assert(p.chips[1].value:GetText() == "ON" and d.profiles[1].stance == "Defensive")
+    slots[8] = nil
+    passive.scripts.PreClick(passive)
+    assert(not passive.attributes.type1)
+    combat = true
+    p.stanceControl.scripts.OnClick()
+    assert(not menu.shown)
+    combat, slots = false, savedSlots
+    F.refresh()
+end)
+test("stance menu hides on combat entry and bears stay inside minimal panels", function()
+    local d, savedSlots = F.loadSettings({showRecall=false, showCare=false, showHappiness=false}), slots
+    slots = {[5]={"PET_MODE_DEFENSIVE", nil, true, true}, [10]={"PET_MODE_PASSIVE", nil, true, false}}
+    assert(F.applySettings(d))
+    local p = F.panel
+    assert(p.stanceControl.hoverTexture)
+    assert(p.bears.layoutHeight <= p.layoutHeight - 10)
+    p.stanceControl.scripts.OnClick()
+    assert(p.stanceMenu:IsShown())
+    p.stanceMenu.scripts.OnEvent(p.stanceMenu, "PLAYER_REGEN_DISABLED")
+    assert(not p.stanceMenu:IsShown())
+    slots = savedSlots
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("compact strip adapts width to skill count, keeps wrapped controls centered, and dims unavailable highlights", function()
+    local d, savedSlots = F.loadSettings({petControlsCollapsed=true, height=22}), slots
+    d.profiles[1].rules, d.profiles[2].rules = {}, {}
+    slots = {[5]={"PET_MODE_DEFENSIVE", nil, true, true}}
+    assert(F.applySettings(d))
+    local p = F.panel
+    local left = p.lastPoint[4] - p.layoutWidth / 2
+    assert(p.crest.lastPoint[5] == -(F.panelMetrics.padding + p.compactRowHeight / 2))
+    assert(p.compactSkillsWidth == 0)
+    slots[4] = {"Knurren", nil, false, false, true, true, 14916}
+    F.refresh()
+    assert(p.compactSkillsWidth == 60 and p.lastPoint[4] - p.layoutWidth / 2 == left)
+    slots[1] = {"Bite", 132127, false, false, true, true, 17253}
+    slots[2] = {"Claw", 132140, false, false, true, false, 16827}
+    slots[3] = {"Dash", 132120, false, false, true, false, 23099}
+    slots[6] = {"Cower", 132118, false, false, true, false, 1742}
+    F.refresh()
+    assert(p.compactSkillsWidth == 118 and p.lastPoint[4] - p.layoutWidth / 2 == left)
+    assert(p.dragStrip.layoutHeight == p.layoutHeight)
+    local rowH = p.layoutHeight - 2 * F.panelMetrics.padding
+    assert(p.crest.lastPoint[5] == -(F.panelMetrics.padding + rowH / 2))
+    d = F.loadSettings({indicatorMode="Pinned abilities", pinnedAbilities={[17253]=true}})
+    slots = {[4]={"Knurren", nil, false, false, true, true, 14916}, [5]={"PET_MODE_DEFENSIVE", nil, true, true}}
+    assert(F.applySettings(d))
+    assert(p.chips[1].action.highlight.alpha == 1 and p.chips[2].action.highlight.alpha == 0)
+    slots = savedSlots
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("settings couple badge numbers to pet badge and guard Pet Training outside combat for Hunters", function()
+    assert(F.applySettings(F.loadSettings({})))
+    F.openSettings()
+    press("Pet controls")
+    local badge = fieldControl("Pet badge and happiness", "CheckButton")
+    local numbers = fieldControl("Show health and XP numbers", "CheckButton")
+    assert(badge.checked and numbers.enabled)
+    badge.scripts.OnClick(badge)
+    assert(not numbers.enabled)
+    local train = settingsButton("Pet Training")
+    assert(train.enabled)
+    combat = true
+    train.scripts.OnClick(train)
+    assert(train.parent.message:GetText():find("combat", 1, true))
+    combat = false
+    playerClass = "WARRIOR"
+    press("General")
+    press("Pet controls")
+    assert(not train.enabled)
+    playerClass = "HUNTER"
+    press("Cancel")
+end)
+test("panel and compact strip polish: meter widths, clean text profiles, header clearance, and compact grouping", function()
+    assert(F.panelMetrics.meterNumberWidth == 110)
+    local d = F.loadSettings({icons=false, petControlsCollapsed=false})
+    assert(F.applySettings(d))
+    local p = F.panel
+    assert(-p.viewToggle.lastPoint[5] >= 6)
+    assert(not soloButton.icon.shown and not dungeonButton.icon.shown)
+    assert(not p.compactRule1.shown and not p.compactRule2.shown and not p.compactStance.shown)
+    d.icons = true
+    assert(F.applySettings(d))
+    assert(soloButton.icon.shown and dungeonButton.icon.shown)
+    d.icons, d.petControlsCollapsed = false, true
+    assert(F.applySettings(d))
+    assert(p.viewToggle.layoutHeight == 26)
+    assert(p.compactRule1.shown and p.compactRule2.shown and p.compactStance.shown)
+    local oldXP = GetPetExperience
+    GetPetExperience = function() return 142000, 172000 end
+    F.refresh()
+    assert(p.moodIcon.xp.amount:GetText() == "142.0k / 172.0k")
+    GetPetExperience = oldXP
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("reskinned settings, hotkey clearance, compact stance menu, and max-level HP bar polish", function()
+    local d = F.loadSettings({})
+    assert(F.applySettings(d))
+    local p = F.panel
+    local attack, stay = p.commands[1], p.commands[3]
+    F.paintPetCommands(p, {commandKeys={attack="F6"}})
+    assert(attack.text.lastPoint[3] < -12 and -stay.text.lastPoint[3] < -attack.text.lastPoint[3])
+    local savedSlots, savedXP = slots, GetPetExperience
+    slots = {[5]={"PET_MODE_DEFENSIVE", nil, true, true}, [10]={"PET_MODE_PASSIVE", nil, true, false}}
+    d.petControlsCollapsed = true
+    assert(F.applySettings(d))
+    assert(p.compactStance.kind == "Button" and p.compactStance:IsShown())
+    p.compactStance.scripts.OnClick(p.compactStance)
+    assert(p.stanceMenu:IsShown() and p.stanceMenu.layoutWidth >= 128)
+    p.stanceMenu:Hide()
+    GetPetExperience = function() return 0, 0 end
+    F.refresh()
+    assert(not p.moodIcon.xp:IsShown() and p.moodIcon.health:IsShown() and p.moodIcon.health.lastPoint[5] < 0)
+    GetPetExperience, slots = savedXP, savedSlots
+    assert(F.applySettings(F.loadSettings({})))
+    F.openSettings()
+    local w
+    for _, f in ipairs(frames) do if f.globalName == "ForeverPetModesSettings" then w = f end end
+    assert(w and w.nav and w.nav.scrollBar and not w.nav.scrollBar:IsShown())
+    assert(w.scroll and w.scroll.scrollBar and not w.scroll.scrollBar:IsShown())
+    press("Cancel")
+    assert(not w:IsShown())
+end)
+assert(loadfile("tests/training.lua"))()(F,test,frames)
 print(count .. " tests passed")

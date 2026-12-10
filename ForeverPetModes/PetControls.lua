@@ -1,10 +1,20 @@
 local _, F = ...
+local careIcons = {Mend=136, Revive=982, Call=883, Feed=6991}
+local function setCareIcon(texture, action)
+    if action == "Mend" or action == "Feed" then
+        F.skinSymbol(texture, action)
+    else
+        local id = careIcons[action]
+        texture:SetTexture(id and C_Spell.GetSpellTexture(id))
+        texture:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    end
+end
 local commands = {
-    { id="attack", label="Attack", icon="Interface\\Icons\\Ability_GhoulFrenzy",
+    { id="attack", label="Attack",
       macro="/petattack [@target,harm,nodead,pet]", help="Send your pet to attack your hostile target." },
-    { id="follow", label="Follow", icon="Interface\\Icons\\Ability_Tracking",
+    { id="follow", label="Follow",
       macro="/petfollow [@pet,exists,nodead]", help="Call your pet to your side." },
-    { id="stay", label="Stay", icon="Interface\\Icons\\Spell_Nature_TimeStop",
+    { id="stay", label="Stay",
       macro="/petstay [@pet,exists,nodead]", help="Tell your pet to stay at its current position." },
 }
 local primaryCare = {
@@ -49,13 +59,22 @@ function F.createPetControls(panel, actionButton)
         local b = actionButton(panel, "SecureActionButtonTemplate", name)
         b.caption, b.help, b.binding = command.label, command.help, bindingName(name)
         b.text:SetText(command.label)
-        b.icon:SetTexture(command.icon)
+        F.skinSymbol(b.icon, command.id)
+        b.glyph = b:CreateTexture(nil, "ARTWORK")
+        F.skinSymbol(b.glyph, command.id)
+        b.glyph:SetSize(12, 12)
+        b.keycap = b:CreateTexture(nil, "ARTWORK")
+        b.keycap:SetColorTexture(0.075, 0.056, 0.030, 0.96)
+        b.capRim = b:CreateTexture(nil, "ARTWORK", nil, 1)
+        b.capRim:SetAllPoints(b.keycap)
+        F.skinTexture(b.capRim, "Edge", 6, 4)
         b.hotkey = b:CreateFontString(nil, "OVERLAY", "NumberFontNormalSmallGray")
         b.hotkey:SetWordWrap(false)
         b.hotkey:SetJustifyH("RIGHT")
-        b.hotkey:SetTextColor(0.90, 0.85, 0.72)
-        b.edge:SetColorTexture(0.36, 0.35, 0.31)
-        b.fill:SetColorTexture(0.17, 0.18, 0.17)
+        b.hotkey:SetText("")
+        b.hotkey:SetTextColor(0.91, 0.85, 0.67)
+        b.edge:SetColorTexture(0.14, 0.11, 0.07)
+        b.fill:SetColorTexture(0.11, 0.095, 0.075)
         b:RegisterForClicks("LeftButtonUp")
         b:SetAttribute("useOnKeyDown", false)
         b:SetAttribute("*macrotext1", command.macro)
@@ -75,16 +94,18 @@ function F.createPetControls(panel, actionButton)
                 if attribute == "state-petcare" and value then
                     self.caption = value
                     self.text:SetText(value)
+                    setCareIcon(self.icon, value)
                 end
             end)
         elseif spell.name == "Feed" then
             b:SetScript("PostClick", F.toggleFoodPicker)
         end
         b.icon:Hide()
+        if spell.id then setCareIcon(b.icon, spell.label) end
         b.text:SetText(spell.label)
-        b.edge:SetColorTexture(0.27, 0.28, 0.25)
-        b.fill:SetColorTexture(0.12, 0.14, 0.13)
-        b.text:SetTextColor(0.89, 0.88, 0.81)
+        b.edge:SetColorTexture(0.14, 0.11, 0.07)
+        b.fill:SetColorTexture(0.085, 0.075, 0.055)
+        b.text:SetTextColor(0.96, 0.90, 0.76)
         b:RegisterForClicks("LeftButtonUp")
         b:SetAttribute("useOnKeyDown", false)
         F.attachBindingMenu(b)
@@ -152,6 +173,24 @@ function F.prepareCare(panel, enabled)
     return any
 end
 
+local function fitCommandArt(button)
+    local text = button.hotkey:GetText() or ""
+    local textWidth = button.hotkey:GetUnboundedStringWidth()
+    local showCap = text ~= "" and button.capWidth ~= nil
+    button.keycap:SetShown(showCap)
+    button.capRim:SetShown(showCap)
+    if showCap then button.keycap:SetWidth(math.min(button.capWidth, math.max(13, textWidth + 6))) end
+    local showGlyph = (button.glyphRoom or 0) > 0 and textWidth <= button.glyphRoom
+    button.glyph:SetShown(showGlyph)
+    local top = showCap and button.keyedTop or button.centeredTop
+    if top then
+        button.text:ClearAllPoints()
+        button.text:SetPoint("TOP", showGlyph and 8 or 0, -top)
+        button.glyph:ClearAllPoints()
+        button.glyph:SetPoint("TOPLEFT", button.glyphInset or 5, -(top - 2))
+    end
+end
+
 function F.layoutPetCommands(panel, d, expanded, x, top, width, border, insetFill)
     if not (expanded and d.showRecall) then
         for _, b in ipairs(panel.commands) do b:Hide() end
@@ -170,19 +209,29 @@ function F.layoutPetCommands(panel, d, expanded, x, top, width, border, insetFil
         b.text:ClearAllPoints()
         local inset = math.max(1, math.min(3, border))
         local inside = d.height - 2 * inset
-        local keyHeight = math.min(11, math.floor(inside * 0.44))
+        local keyHeight = math.min(9, math.floor(inside * 0.40))
         local labelHeight = math.min(12, inside - keyHeight)
-        -- Center the caption as far as the reserved hotkey line allows.
-        local labelTop = math.max(inset + keyHeight, (d.height - labelHeight) / 2)
-        b.text:SetPoint("TOP", 0, -labelTop)
+        -- Center unkeyed commands inside remaining space while keeping keyed captions clear of the cap.
+        local centeredTop = math.max(inset + keyHeight, math.floor((d.height - labelHeight) / 2))
+        local keyedTop = math.max(centeredTop, inset + keyHeight + 3)
+        b.centeredTop, b.keyedTop, b.glyphInset = centeredTop, keyedTop, inset + 3
         b.text:SetHeight(labelHeight)
-        b.text:SetFontHeight(math.min(11, labelHeight))
+        b.text:SetFontHeight(math.min(12, labelHeight))
         b.text:SetShown(not d.icons)
         b.hotkey:ClearAllPoints()
-        b.hotkey:SetPoint("TOPRIGHT", -(inset + 1), -inset)
+        b.hotkey:SetPoint("TOPRIGHT", -(inset + 4), -inset)
         b.hotkey:SetHeight(keyHeight)
-        b.hotkey:SetWidth(math.max(1, cell - 4))
-        b.hotkey:SetFontHeight(math.min(10, keyHeight))
+        b.hotkey:SetWidth(math.max(1, cell - 2 * (inset + 4)))
+        b.hotkey:SetFontHeight(math.min(9, keyHeight))
+        b.glyph:ClearAllPoints()
+        b.glyph:SetSize(16, 16)
+        b.glyph:SetPoint("TOPLEFT", inset + 3, -(keyedTop - 2))
+        b.glyphRoom = not d.icons and keyHeight >= 9 and cell - 19 - 2 * inset or 0
+        b.capWidth = cell - 2 * (inset + 1)
+        b.keycap:ClearAllPoints()
+        b.keycap:SetPoint("TOPRIGHT", -(inset + 1), -inset)
+        b.keycap:SetHeight(keyHeight + 1)
+        fitCommandArt(b)
         b:Show()
     end
 end
@@ -201,6 +250,14 @@ function F.layoutCare(panel, shown, x, top, width, border, insetFill)
         b:SetPoint("TOPLEFT", (care[i].column - 1) * (half + gap), 0)
         b:SetSize(half, height)
         insetFill(b, border)
+        local withIcon = half >= 66 and height - 2 * border >= 14
+        b.icon:ClearAllPoints()
+        b.icon:SetPoint("LEFT", border + 4, 0)
+        b.icon:SetSize(18, 18)
+        b.icon:SetShown(withIcon)
+        b.text:ClearAllPoints()
+        b.text:SetPoint("CENTER", withIcon and 7 or 0, 0)
+        b.text:SetFontHeight(12)
     end
     return top + height
 end
@@ -215,6 +272,7 @@ function F.paintPetCommands(panel, state)
         if b.hotkey:GetText() ~= short or b.bindingText ~= full then
             b.bindingText = full
             b.hotkey:SetText(short)
+            fitCommandArt(b)
             if GameTooltip:IsOwned(b) then commandTooltip(b) end
         end
     end

@@ -26,20 +26,24 @@ def package(version, destination):
     commands = [entry.get("name") for entry in entries]
     if entries.tag != "Bindings" or not commands or len(set(commands)) != len(commands):
         raise ValueError("Expected unique keybindings in Bindings.xml")
-    files = [toc, *(SOURCE / name for name in modules), bindings, ROOT / "LICENSE"]
+    art = [SOURCE / "Media" / name for name in ("Panel.tga", "Crest.tga", "Edge.tga", "Face.tga", "Symbols.tga", "Bears.tga", "Gear.tga", "Switch.tga")]
+    files = [toc, *(SOURCE / name for name in modules), bindings, SOURCE / "TRAINING-LICENSE.txt", *art, ROOT / "LICENSE"]
+    def entry(file):
+        relative = file.relative_to(SOURCE).as_posix() if file != ROOT / "LICENSE" else "LICENSE"
+        return f"{NAME}/{relative}"
     destination.mkdir(parents=True, exist_ok=True)
     target = destination / f"{NAME}-v{version}.zip"
     with ZipFile(target, "w") as archive:
         for file in files:
-            info = ZipInfo(f"{NAME}/{file.name}", (2026, 1, 1, 0, 0, 0))
+            info = ZipInfo(entry(file), (2026, 1, 1, 0, 0, 0))
             info.create_system = 3
             info.external_attr = 0o100644 << 16
             archive.writestr(info, file.read_bytes(), compress_type=ZIP_DEFLATED)
     with ZipFile(target) as archive:
         assert archive.testzip() is None
-        assert archive.namelist() == [f"{NAME}/{file.name}" for file in files]
+        assert archive.namelist() == [entry(file) for file in files]
         for file in files:
-            assert archive.read(f"{NAME}/{file.name}") == file.read_bytes()
+            assert archive.read(entry(file)) == file.read_bytes()
     return target
 
 

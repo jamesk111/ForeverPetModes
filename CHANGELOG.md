@@ -1,5 +1,58 @@
 # Changelog
 
+## v0.5.0
+
+- Redesigned the full Pet Control HUD, compact strip, hawk tracker, Pet Training Guide, and `/fpm` settings window with a unified charcoal-and-gold visual theme, engraved bear artwork, live pet portrait, and framed hotkey caps.
+- Fold between the full panel (`−`) and compact strip (`+`) outside combat. Choose a stance directly from the full panel or clickable compact stance badge, or toggle individual autocast abilities while preserving saved profiles.
+- Added the built-in Pet Training Guide (click your pet portrait, `/fpm training`, or **Pet controls → Pet Training**), covering all 32 skills and 155 ranks for Forever `1.60.1`. Filter by **My pet** or **All skills**, search by skill/beast/zone, compare pet vs. hunter rank knowledge, track a rank through taming and stable swaps, and view teachable upgrade hints in wild beast tooltips.
+- Added World Map integration: **Show on map** marks Pet Trainers with pulsing pins/callouts and highlights wild teaching beast hunting territories with shaded area contours; **Set waypoint** sets a user waypoint cleanly on demand.
+- Added current/maximum HP and XP numbers on the pet badge meters (toggleable under **Pet controls → Show health and XP numbers**), plus responsive layout sizing and hotkey spacing polish.
+
+In-game testing on WoW Forever confirmed the redesigned full panel, compact strip, Pet Training Guide, `/fpm` settings, and World Map trainer and hunting-area overlays; offline Lua and packaging suites cover catalog accuracy, UI layout math, and addon packaging.
+
+## v0.5.0-preview.8 · Local preview
+
+- Click the pet portrait or type `/fpm training` to find training upgrades for your pet. Browse all 32 skills, including family abilities, passives and resistances.
+- Search by skill, beast or zone, compare ranks, and track a rank for a particular pet through a stable swap. Open teacher locations on the map or explicitly set a waypoint.
+- Wild beast tooltips can show teachable upgrades. Choose useful upgrades, all teachable ranks or off in Pet controls.
+- The guide shares the panel’s charcoal and gold finish. Smaller screens open a skill’s details on their own page.
+
+## v0.5.0-preview.7 · Local preview
+
+- The header gear opens settings. The minus button folds the panel into a strip with profiles, pet vitals and autocast switches. Click the plus to restore the full panel.
+- Choose a stance or toggle an individual skill directly on the panel outside combat. Manual changes preserve saved profiles.
+- The full panel has a charcoal bear engraving and a paw seal in its left rail.
+
+## v0.5.0-preview.6 · Local preview
+
+- Solo, Dungeon and custom profile names now share one font size. They resize together to keep the widest label readable.
+
+## v0.5.0-preview.5 · Local preview
+
+- Solo, Dungeon and custom profile captions adapt to their measured text width when the panel resizes. Buttons reserve space for the checkmark and warning and widen if necessary to show the full name.
+
+## v0.5.0-preview.4 · Local preview
+
+- The paw medallion stays centered on the visible panel when folded. The title sits below the crest, clear of both engraved corners and the expand button.
+- Health aligns with the pet name and XP with the level. Both bars show current and maximum values by default. Under **Pet controls**, clear **Show health and XP numbers** for slimmer bars. A pet without an XP target has no XP row beside its level.
+
+## v0.5.0-preview.3 · Local preview
+
+- A larger paw crest and live portrait anchor the panel. Gold side bevels stay legible at gameplay scale, and selected profiles use a shaded enamel face in the profile color.
+- The expanded command row has more width for its icons and captions. Unbound commands leave the shortcut area clear.
+- The standard background opacity moves from 78% to 95%. Other saved opacity values carry forward, and Appearance still allows the full range.
+
+## v0.5.0-preview.2 · Local preview
+
+- The panel uses artwork from the gold-and-black design reference. Its paw crest, leather field and beveled corners adapt to compact, expanded and resized layouts.
+- Crossed swords, a paw and a flag identify Attack, Follow and Stay. Bound keys have small framed labels. The live pet portrait, skill states and care spells use the same visual style.
+
+## v0.5.0-preview.1 · Local preview
+
+- The compact panel uses a charcoal-green surface, a checked and underlined active profile, and quieter secondary actions. Skill names sit on the panel with small ON/OFF labels.
+- A live pet portrait carries the happiness badge. The pet name, health and experience share the same two-line space.
+- Attack, Follow and Stay have small command symbols beside their shortcuts where space permits. Care actions show spell art when the button is wide enough. The detachable hawk tracker shares the new finish.
+
 ## v0.4.3
 
 - The hawk tracker starts counting from your first successful summon and learns which two slots your hunter uses. If WoW takes a moment to supply a timer, the estimated countdown keeps running.

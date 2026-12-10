@@ -2,13 +2,13 @@
 
 ## Local setup
 
-Clone the repository, change to its root and install Lua 5.1 and Python 3. The game loads thirteen Lua files in manifest order and discovers Bindings.xml at the addon root. Use `/reload` for Lua changes. Restart the client if new modules or keybindings are missing.
+Clone the repository, change to its root and install Lua 5.1 and Python 3. The game loads seventeen Lua files in manifest order and discovers Bindings.xml at the addon root. Use `/reload` for Lua changes. Restart the client if new modules or keybindings are missing.
 
 ```bash
 for file in ForeverPetModes/*.lua; do luac5.1 -p "$file" || exit 1; done
 lua5.1 tests/run.lua
 python3 -m unittest discover -s tests
-python3 tools/package.py 0.4.3
+python3 tools/package.py 0.5.0
 ```
 
 The harness loads modules through the TOC, supplies fixture pet slots and fires events through the addon frame. It checks localization and ranks, manual transitions, partial failure feedback, pre-click slot reordering, missing/dead pets, restricted values, combat guards, profile parsing, persistence and staged settings changes. The harness inspects macro strings. Blizzard's protected execution, actual event delivery and visual rendering require the game.
@@ -16,6 +16,10 @@ The harness loads modules through the TOC, supplies fixture pet slots and fires 
 The packager checks the TOC version, Lua module membership and unique keybinding names. It includes the TOC, referenced Lua modules, Bindings.xml and license under a single addon directory. It reopens the ZIP and checks CRCs, paths and bytes.
 
 ## Manual acceptance on Forever
+
+For Pet Training, click the portrait in both full and compact layouts, then try `/fpm training` with the HUD hidden. At high UI scale, select a skill and use the **Skills** back button. Search **Ghostpaw Alpha**, select Furious Howl rank 2, and compare the source marker with a waypoint you set yourself. Exercise a tracked trip and a trainer-taught passive on the live client. The [training specification](pet-training-guide.md#release-acceptance) records the remaining acceptance checks.
+
+To reproduce the skill catalog, check out the [pinned TrueshotLodge revision](https://github.com/chazlander/TrueshotLodge/tree/6d122f6e925e49b0e30c179917ce1056d9200cd3) and run `lua5.1 tools/import_training.lua /path/to/TrueshotLodge > ForeverPetModes/TrainingCatalog.lua` from this repository. The packaged TRAINING-LICENSE.txt accompanies that data. Compare any new revision against the rank inventory and review changes in costs, families, teachers and locations before packaging.
 
 With **General → Show main panel** unchecked and no hawks active, use `/fpm movehawks`, drag the tab away and release it. Summon a hawk, show the main panel and reload. Check that the tab returns to its chosen spot. Right-click it and open Feed to verify it docks to the picker again. Toggle each surface separately, then enable **Show empty hawk tracker** and verify that it shows 0/2 after the last hawk goes away.
 
@@ -57,7 +61,7 @@ For 0.4.0, switch pets in pinned view, change Growl and compare the panel and mi
 
 ## CurseForge listing
 
-The [project fields, player description and gallery captions](curseforge/listing.md) accompany the original project avatar and the player-provided in-game screenshots. The game ZIP contains only the runtime files and license. The 0.4.0 captures show the expanded control panel, pet details and the food picker. Earlier captures document both selected profiles. The player confirmed that manually toggling Growl clears both profile checkmarks when neither profile matches, and the Growl indicator follows the actual ON/OFF state. The player tested the v0.3.3 minimap preview in-game and approved it for release. Separate in-game results for EnhanceQoL enabled and disabled are still open. [CurseForge submission guide](https://support.curseforge.com/support/solutions/articles/9000199552-project-submission-guide-and-tips)
+The [project fields, player description and gallery captions](curseforge/listing.md) accompany the original project avatar and the player-provided in-game screenshots. The game ZIP contains only the runtime files and license. The 0.5.0 captures show the redesigned full control panel, compact strip, Pet Training Guide and pet details tooltip. Earlier captures document the food picker and hawk timers. The player confirmed that manually toggling Growl clears both profile checkmarks when neither profile matches, and the Growl indicator follows the actual ON/OFF state. The player tested the v0.3.3 minimap preview in-game and approved it for release. Separate in-game results for EnhanceQoL enabled and disabled are still open. [CurseForge submission guide](https://support.curseforge.com/support/solutions/articles/9000199552-project-submission-guide-and-tips)
 
 ## Publishing
 

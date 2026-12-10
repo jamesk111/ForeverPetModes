@@ -3,6 +3,11 @@ local _, F = ...
 -- Every line has its own guard. A binding retained during lockdown is inert.
 local guard = " [@pet,exists,nodead,nocombat,nomod] "
 
+local function autocastLine(spell, on)
+    if spell.name == "" or spell.name:find("[%c%[%];|/]") then return end
+    return (on and "/petautocaston" or "/petautocastoff") .. guard .. spell.name
+end
+
 function F.macro(profile, state)
     if state.reason then return nil, state.reason end
     local slot = state.slots[profile.stance]
@@ -25,12 +30,11 @@ function F.macro(profile, state)
             return nil, "Two rules request different settings for " .. spell.name .. ".", "rules"
         end
         if resolved[spell.id] == nil then
-            local command = rule.on and "/petautocaston" or "/petautocastoff"
             -- Only names returned by the live pet bar enter the macro.
-            if spell.name == "" or spell.name:find("[%c%[%];|/]") then
+            local line = autocastLine(spell, rule.on)
+            if not line then
                 return nil, "Use the native pet bar for " .. spell.name .. ".", "rules"
             end
-            local line = command .. guard .. spell.name
             lines[#lines + 1] = line
             if rule.on ~= spell.on then needed[#needed + 1] = line end
         end
@@ -41,6 +45,35 @@ function F.macro(profile, state)
     if text == "" then return nil end
     if #text > 255 then return nil, "This combination exceeds the click limit. Choose Leave alone for an ability.", "rules" end
     return text
+end
+
+-- A manual edit targets one live control and never writes a saved profile.
+function F.prepareManualClick(button, getMacro, afterClick)
+    button:RegisterForClicks("LeftButtonUp")
+    button:SetAttribute("useOnKeyDown", false)
+    button:SetScript("PreClick", function(self)
+        if InCombatLockdown() then return end
+        local state = F.readPet()
+        local macro
+        if F.classVisible and not state.reason and not IsModifierKeyDown() then macro = getMacro(state) end
+        self:SetAttribute("type1", macro and "macro" or nil)
+        self:SetAttribute("macrotext1", macro)
+        if macro then
+            F.clickSerial = (F.clickSerial or 0) + 1
+            F.pending, F.failedProfile = nil, nil
+        end
+    end)
+    button:SetScript("PostClick", function()
+        if InCombatLockdown() then return end
+        if afterClick then afterClick() end
+        F.refresh()
+    end)
+end
+
+function F.toggleAbilityMacro(state, row)
+    local spell = row and row.spell and row.id and F.resolve(state, row.id)
+    local line = spell and autocastLine(spell, not spell.on)
+    if line and #line <= 255 then return line end
 end
 
 function F.bind(button, profile, state)

@@ -15,8 +15,10 @@ local behavior = {
     { "showMinimap", "Show minimap button", "toggle" },
     { "panelToggleClick", "Toggle main panel with", { "Left-click", "Right-click" } },
     { "showRecall", "Pet command buttons", "toggle" },
-    { "showHappiness", "Pet happiness", "toggle" },
+    { "showHappiness", "Pet badge and happiness", "toggle" },
+    { "showPetNumbers", "Show health and XP numbers", "toggle" },
     { "indicatorMode", "Ability indicators", { "All abilities", "Pinned abilities" } },
+    { "trainingHints", "Beast training tooltips", { "Useful upgrades", "All teachable ranks", "Off" } },
     { "showCare", "Pet care buttons", "toggle" },
     { "skillDisplay", "Skill display", { "Icon and name", "Icon only", "Name only" } },
     { "showHawks", "Show hawk tracker", "toggle" },
@@ -34,7 +36,7 @@ local sections = {
         "hideNoPet", "hideCombat", "instance"}},
     {name="Appearance", fields={"locked", "title", "vertical", "icons", "scale", "width", "height",
         "spacing", "border", "opacity", "inactive"}},
-    {name="Pet controls", fields={"showRecall", "showCare", "showHappiness", "sound", "skillDisplay", "indicatorMode"}},
+    {name="Pet controls", fields={"showRecall", "showCare", "showHappiness", "showPetNumbers", "sound", "skillDisplay", "trainingHints", "indicatorMode"}},
     {name="Hawk tracker", fields={"showHawks", "showIdleHawks"}},
 }
 local fieldsByKey, sectionFields = {}, {}
@@ -117,6 +119,9 @@ end
 
 function F.loadSettings(saved)
     local db = F.mergeSettings(saved)
+    if type(saved) == "table" and saved.skinVersion == nil and saved.opacity == 0.78 then
+        db.opacity = F.defaults.opacity
+    end
     for _, axis in ipairs({"x", "y"}) do
         local value = db.hawkPosition[axis]
         if type(value) ~= "number" or not (value >= 0 and value <= 1) then
@@ -164,6 +169,12 @@ function F.loadSettings(saved)
     return db
 end
 
+local function rect(parent, color, layer, sublevel)
+    local t = parent:CreateTexture(nil, layer or "BACKGROUND", nil, sublevel or 0)
+    t:SetColorTexture(unpack(color))
+    return t
+end
+
 local function textAt(parent, font, x, y)
     local t = parent:CreateFontString(nil, "OVERLAY", font)
     t:SetPoint("TOPLEFT", x, -y)
@@ -171,16 +182,129 @@ local function textAt(parent, font, x, y)
     return t
 end
 
-local function button(parent, width, name, callback)
-    local b = CreateFrame("Button", nil, parent, "UIPanelButtonTemplate")
+local function setButtonStyle(b, active)
+    if not b.fill then return end
+    if active then
+        b.fill:SetColorTexture(0.16, 0.25, 0.18, 1)
+        if b.edge then b.edge:SetVertexColor(0.93, 0.76, 0.45) end
+        if b.caption then b.caption:SetTextColor(0.68, 0.88, 0.66) end
+    else
+        b.fill:SetColorTexture(0.14, 0.15, 0.13, 1)
+        if b.edge then b.edge:SetVertexColor(0.74, 0.70, 0.58) end
+        if b.caption then b.caption:SetTextColor(0.95, 0.91, 0.82) end
+    end
+end
+
+local function button(parent, width, name, callback, primary)
+    local b = CreateFrame("Button", nil, parent)
     b:SetSize(width, 23)
+    b.fill = rect(b, {0.14, 0.15, 0.13, 1})
+    b.fill:SetAllPoints()
+    local edge = b:CreateTexture(nil, "BORDER")
+    edge:SetAllPoints()
+    F.skinTexture(edge, "Edge", 6, 4)
+    b.edge = edge
+    local hover = b:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, 0.91, 0.72, 0.12)
+    local press = b:CreateTexture(nil, "OVERLAY")
+    press:SetColorTexture(0, 0, 0, 0.22)
+    press:SetAllPoints()
+    b:SetPushedTexture(press)
+    local caption = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    caption:SetPoint("LEFT", 6, 0)
+    caption:SetPoint("RIGHT", -6, 0)
+    caption:SetJustifyH("CENTER")
+    caption:SetWordWrap(false)
+    b.caption = caption
+    if b.SetFontString then b:SetFontString(caption) end
     b:SetText(name)
+    caption:SetText(name)
+    setButtonStyle(b, primary)
+    b:SetScript("OnDisable", function(self) if not self.keepFullAlpha then self:SetAlpha(0.45) end end)
+    b:SetScript("OnEnable", function(self) self:SetAlpha(1) end)
     b:SetScript("OnClick", callback)
     return b
 end
 
+local function updateScrollThumb(list, offset)
+    if not list then return end
+    local viewH = list.GetHeight and list:GetHeight() or 0
+    if not viewH or viewH <= 0 then viewH = list.viewHeight or 0 end
+    local totalH = list.body and list.body.GetHeight and list.body:GetHeight() or list.totalHeight or 0
+    local maxScroll = math.max(0, totalH - viewH)
+    local show = maxScroll > 0 and viewH > 0
+    list.track:SetShown(show)
+    list.thumb:SetShown(show)
+    list.scrollBar:SetShown(show)
+    if not show then return end
+    local thumbH = math.max(18, math.floor(viewH * viewH / totalH))
+    local travel = math.max(0, viewH - thumbH)
+    local scrollOffset = offset ~= nil and offset or (list:GetVerticalScroll() or 0)
+    local y = math.floor(travel * (math.min(maxScroll, math.max(0, scrollOffset)) / maxScroll))
+    list.thumb:ClearAllPoints()
+    list.thumb:SetSize(5, thumbH)
+    list.thumb:SetPoint("TOP", list.track, "TOP", 0, -y)
+end
+
+local function makeScroller(parent, viewHeight)
+    local f = CreateFrame("ScrollFrame", nil, parent)
+    f.viewHeight = viewHeight
+    local bar = CreateFrame("Frame", nil, f)
+    bar:SetWidth(11)
+    bar:SetPoint("TOPLEFT", f, "TOPRIGHT", 1, 0)
+    bar:SetPoint("BOTTOMLEFT", f, "BOTTOMRIGHT", 1, 0)
+    bar:EnableMouse(true)
+    local track = rect(bar, {0.08, 0.09, 0.085, 0.85}, "BORDER")
+    track:SetWidth(5)
+    track:SetPoint("TOP", bar, "TOP", 0, 0)
+    track:SetPoint("BOTTOM", bar, "BOTTOM", 0, 0)
+    local thumb = rect(bar, {0.72, 0.60, 0.36, 0.90}, "ARTWORK")
+    bar:Hide()
+    track:Hide()
+    thumb:Hide()
+    f.scrollBar, f.track, f.thumb = bar, track, thumb
+    local function scrubToCursor()
+        local viewH = f.GetHeight and f:GetHeight() or 0
+        if not viewH or viewH <= 0 then viewH = f.viewHeight or 0 end
+        local totalH = f.body and f.body.GetHeight and f.body:GetHeight() or f.totalHeight or 0
+        local maxScroll = math.max(0, totalH - viewH)
+        local top = bar.GetTop and bar:GetTop()
+        local _, cy = GetCursorPosition()
+        local scale = bar.GetEffectiveScale and bar:GetEffectiveScale() or 1
+        if not top or not cy or maxScroll <= 0 or viewH <= 0 then return end
+        local thumbH = math.max(18, math.floor(viewH * viewH / totalH))
+        local travel = math.max(1, viewH - thumbH)
+        local localY = math.max(0, math.min(travel, top - (cy / scale) - thumbH * 0.5))
+        local nextOffset = maxScroll * (localY / travel)
+        f:SetVerticalScroll(nextOffset)
+        updateScrollThumb(f, nextOffset)
+    end
+    bar:SetScript("OnMouseDown", function(self)
+        scrubToCursor()
+        self:SetScript("OnUpdate", scrubToCursor)
+    end)
+    bar:SetScript("OnMouseUp", function(self) self:SetScript("OnUpdate", nil) end)
+    bar:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
+    f:EnableMouseWheel(true)
+    f:SetScript("OnMouseWheel", function(self, delta)
+        local viewH = self.GetHeight and self:GetHeight() or 0
+        if not viewH or viewH <= 0 then viewH = self.viewHeight or 0 end
+        local totalH = self.body and self.body.GetHeight and self.body:GetHeight() or self.totalHeight or 0
+        local maxScroll = math.max(0, totalH - viewH)
+        local current = self:GetVerticalScroll() or 0
+        local nextOffset = math.max(0, math.min(maxScroll, current - delta * 29))
+        self:SetVerticalScroll(nextOffset)
+        updateScrollThumb(self, nextOffset)
+    end)
+    f:SetScript("OnVerticalScroll", function(self, offset)
+        updateScrollThumb(self, offset or 0)
+    end)
+    return f
+end
+
 local locationNames = {any="Everywhere", inside="Instances only", outside="Open world only"}
-local dependencies = {panelToggleClick="showMinimap", showIdleHawks="showHawks"}
+local dependencies = {panelToggleClick="showMinimap", showIdleHawks="showHawks", showPetNumbers="showHappiness"}
 
 local function updateMoveButton()
     local _, class = UnitClass("player")
@@ -205,8 +329,18 @@ local function rowAt(i)
     local row = { title = textAt(window.body, "GameFontHighlight", 4, 0) }
     row.title:SetWidth(202)
     row.title:SetWordWrap(false)
-    row.input = CreateFrame("EditBox", nil, window.body, "InputBoxTemplate")
-    row.input:SetSize(201, 21)
+    row.input = CreateFrame("EditBox", nil, window.body)
+    row.input:SetSize(208, 22)
+    row.input:SetFontObject("GameFontHighlightSmall")
+    row.input:SetTextInsets(6, 6, 0, 0)
+    row.input.fill = rect(row.input, {0.075, 0.085, 0.08, 1})
+    row.input.fill:SetAllPoints()
+    row.input.edge = row.input:CreateTexture(nil, "BORDER")
+    row.input.edge:SetAllPoints()
+    F.skinTexture(row.input.edge, "Edge", 6, 4)
+    row.input.edge:SetVertexColor(0.62, 0.56, 0.44)
+    row.input:SetScript("OnEditFocusGained", function(self) self.edge:SetVertexColor(0.93, 0.76, 0.45) end)
+    row.input:SetScript("OnEditFocusLost", function(self) self.edge:SetVertexColor(0.62, 0.56, 0.44) end)
     row.input:SetAutoFocus(false)
     row.input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     row.input:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
@@ -322,12 +456,15 @@ local function refreshPins(state)
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", 177, -y)
         b:SetText(row.name .. (row.growl and " (always shown)" or row.pins and " (pinned)" or " (pin)"))
+        b.keepFullAlpha = true
+        setButtonStyle(b, row.pins ~= nil or row.growl)
         b:SetEnabled(not row.growl)
         b:Show()
         y = y + 26
     end
     for i = #abilities + 1, #pinButtons do pinButtons[i]:Hide() end
     window.body:SetHeight(y + 6)
+    updateScrollThumb(window.scroll)
 end
 
 function F.refreshPicker(state)
@@ -363,6 +500,8 @@ function F.refreshPicker(state)
             end
         end
         for index, b in ipairs(pick.buttons) do
+            b.keepFullAlpha = true
+            setButtonStyle(b, index == selected)
             b:SetEnabled(index ~= selected)
             b:SetText(index == selected and ("|cffffd274" .. choices[index] .. "|r") or choices[index])
         end
@@ -370,6 +509,7 @@ function F.refreshPicker(state)
     end
     for i = #abilities + 1, #picks do picks[i]:Hide() end
     window.body:SetHeight(128 + #abilities * 30)
+    updateScrollThumb(window.scroll)
 end
 
 -- Reserve one sidebar row for the Profiles heading and one for New profile.
@@ -381,25 +521,34 @@ local function showTabs()
         local tab = tabs[i]
         if not tab then
             tab = CreateFrame("Button", nil, window.navBody)
-            tab:SetSize(132, 25)
-            local caption = textAt(tab, "GameFontHighlight", 9, 6)
+            tab:SetSize(134, 25)
+            local caption = textAt(tab, "GameFontHighlight", 10, 6)
             caption:SetWidth(116)
             caption:SetWordWrap(false)
+            tab.caption = caption
             tab:SetFontString(caption)
-            tab.selected = tab:CreateTexture(nil, "BACKGROUND")
+            tab.selected = rect(tab, {0.16, 0.25, 0.18, 0.92}, "BACKGROUND")
             tab.selected:SetAllPoints()
-            tab.selected:SetColorTexture(0.31, 0.25, 0.14, 0.85)
-            tab:SetHighlightTexture("Interface\\QuestFrame\\UI-QuestTitleHighlight", "ADD")
+            tab.bar = rect(tab, {0.93, 0.76, 0.45, 1}, "ARTWORK")
+            tab.bar:SetPoint("TOPLEFT")
+            tab.bar:SetPoint("BOTTOMLEFT")
+            tab.bar:SetWidth(2)
+            local hover = tab:CreateTexture(nil, "HIGHLIGHT")
+            hover:SetAllPoints()
+            hover:SetColorTexture(1, 0.91, 0.72, 0.10)
             tab:SetScript("OnClick", function() selectPage(tab.page, false) end)
             tabs[i] = tab
         end
         local section = sections[i]
         local target = section and section.name or i - #sections
         local label = section and section.name or draft.profiles[target].label
+        local active = target == page
         tab.page = target
         tab:SetText(label)
-        tab.selected:SetShown(target == page)
-        tab:SetEnabled(target ~= page or advanced)
+        tab.selected:SetShown(active)
+        tab.bar:SetShown(active)
+        tab.caption:SetTextColor(active and 0.68 or 0.95, active and 0.88 or 0.91, active and 0.66 or 0.82)
+        tab:SetEnabled(not active or advanced)
         tab:ClearAllPoints()
         local row = i - 1 + (section and 0 or profileHeaderRows)
         tab:SetPoint("TOPLEFT", 0, -row * navRow)
@@ -416,6 +565,7 @@ local function showTabs()
             elseif bottom > offset + height then window.nav:SetVerticalScroll(bottom - height) end
         end
     end
+    updateScrollThumb(window.nav)
 end
 
 render = function()
@@ -424,6 +574,8 @@ render = function()
     showTabs()
     local profile = type(page) == "number"
     window.heading:SetText(profile and draft.profiles[page].label or page)
+    window.training:SetShown(page == "Pet controls")
+    window.training:SetEnabled(select(2, UnitClass("player")) == "HUNTER")
     window.advanced:SetShown(profile)
     window.advanced:SetText(advanced and "Back to profile" or "Advanced")
     window.scroll:SetVerticalScroll(0)
@@ -447,7 +599,7 @@ render = function()
         row.title:SetPoint("TOPLEFT", 4, -y - 4)
         row.check:SetPoint("TOPLEFT", 210, -y + 2)
         row.choice:SetPoint("TOPLEFT", 209, -y)
-        row.input:SetPoint("TOPLEFT", 215, -y)
+        row.input:SetPoint("TOPLEFT", 210, -y)
         row.title:SetText(field[2])
         row.title:Show()
         row.key, row.value, row.choices = key, target[key], kind
@@ -472,6 +624,7 @@ render = function()
     window.moveHawks:SetShown(hawks)
     updateMoveButton()
     if hawks then window.body:SetHeight(152) end
+    updateScrollThumb(window.scroll)
     F.refreshPicker(state)
 end
 
@@ -528,51 +681,80 @@ local function addProfile(source)
 end
 
 local function build()
-    window = CreateFrame("Frame", "ForeverPetModesSettings", UIParent, "BackdropTemplate")
+    window = CreateFrame("Frame", "ForeverPetModesSettings", UIParent)
     window:SetSize(650, 470)
     window:SetClampedToScreen(true)
     window:SetPoint("CENTER")
     window:SetFrameStrata("DIALOG")
     window:EnableMouse(true)
-    window:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8", edgeFile = "Interface\\Buttons\\WHITE8X8", edgeSize = 1 })
-    window:SetBackdropColor(0.06, 0.055, 0.05, 0.98)
-    window:SetBackdropBorderColor(0.55, 0.45, 0.28)
-    local title = textAt(window, "GameFontNormalLarge", 18, 14)
+    window:SetMovable(true)
+    window:RegisterForDrag("LeftButton")
+    window:SetScript("OnDragStart", function(self) self:StartMoving() end)
+    window:SetScript("OnDragStop", function(self) self:StopMovingOrSizing() end)
+    local bg = window:CreateTexture(nil, "BACKGROUND")
+    bg:SetAllPoints()
+    F.skinTexture(bg, "Panel", 20, 13)
+    local field = rect(window, {0.045, 0.055, 0.050, 0.97}, "BORDER")
+    field:SetPoint("TOPLEFT", 7, -7)
+    field:SetPoint("BOTTOMRIGHT", -7, 7)
+    local title = textAt(window, "GameFontNormalLarge", 18, 13)
+    title:SetTextColor(0.93, 0.76, 0.45)
     title:SetText("Forever Pet Modes")
     local version = C_AddOns.GetAddOnMetadata(addonName, "Version")
     if version and version ~= "" then
         local label = window:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         label:SetPoint("LEFT", title, "RIGHT", 8, 0)
+        label:SetTextColor(0.73, 0.74, 0.68)
         label:SetText("v" .. version)
     end
-    window.nav = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
-    window.nav:SetPoint("TOPLEFT", 16, -58)
-    window.nav:SetPoint("BOTTOMRIGHT", window, "BOTTOMLEFT", 149, 73)
+    local close = button(window, 26, "×", function() window:Hide() end)
+    close:SetPoint("TOPRIGHT", -14, -12)
+    local topRule = rect(window, {0.56, 0.46, 0.30, 0.6}, "BORDER")
+    topRule:SetPoint("TOPLEFT", 14, -44)
+    topRule:SetSize(622, 1)
+    window.nav = makeScroller(window, 352)
+    window.nav:SetPoint("TOPLEFT", 16, -54)
+    window.nav:SetPoint("BOTTOMRIGHT", window, "BOTTOMLEFT", 152, 64)
     window.navBody = CreateFrame("Frame", nil, window.nav)
-    window.navBody:SetSize(133, 1)
+    window.navBody:SetSize(134, 1)
     window.nav:SetScrollChild(window.navBody)
-    textAt(window.navBody, "GameFontNormalSmall", 4, #sections * navRow + 9):SetText("Profiles")
-    button(window.navBody, 132, "New profile", function() addProfile() end)
+    window.nav.body = window.navBody
+    local profilesHeading = textAt(window.navBody, "GameFontNormalSmall", 4, #sections * navRow + 9)
+    profilesHeading:SetTextColor(0.93, 0.76, 0.45)
+    profilesHeading:SetText("Profiles")
+    button(window.navBody, 134, "New profile", function() addProfile() end)
         :SetPoint("TOPLEFT", 0, -(#sections + 1) * navRow)
     local divider = window:CreateTexture(nil, "ARTWORK")
-    divider:SetColorTexture(0.42, 0.35, 0.23, 0.7)
-    divider:SetPoint("TOPLEFT", 181, -52)
-    divider:SetPoint("BOTTOMLEFT", 181, 68)
+    divider:SetColorTexture(0.56, 0.46, 0.30, 0.55)
+    divider:SetPoint("TOPLEFT", 174, -52)
+    divider:SetPoint("BOTTOMLEFT", 174, 60)
     divider:SetWidth(1)
-    window.heading = textAt(window, "GameFontNormalLarge", 196, 54)
-    window.heading:SetWidth(312)
+    window.heading = textAt(window, "GameFontNormalLarge", 190, 54)
+    window.heading:SetWidth(318)
+    window.heading:SetTextColor(0.93, 0.76, 0.45)
     window.heading:SetWordWrap(false)
+    window.training = button(window, 124, "Pet Training", function()
+        if InCombatLockdown() then
+            window.message:SetText("Open Pet Training after combat.")
+            return
+        end
+        F.openTrainingGuide()
+    end)
+    window.training:SetPoint("TOPRIGHT", -24, -50)
     window.advanced = button(window, 112, "Advanced", function() selectPage(page, not advanced) end)
-    window.advanced:SetPoint("TOPRIGHT", -24, -48)
-    window.scroll = CreateFrame("ScrollFrame", nil, window, "UIPanelScrollFrameTemplate")
-    window.scroll:SetPoint("TOPLEFT", 194, -89)
-    window.scroll:SetPoint("BOTTOMRIGHT", -32, 73)
+    window.advanced:SetPoint("TOPRIGHT", -24, -50)
+    window.scroll = makeScroller(window, 316)
+    window.scroll:SetPoint("TOPLEFT", 190, -86)
+    window.scroll:SetPoint("BOTTOMRIGHT", -28, 68)
     window.body = CreateFrame("Frame", nil, window.scroll)
-    window.body:SetSize(426, 1)
+    window.body:SetSize(432, 1)
     window.scroll:SetScrollChild(window.body)
+    window.scroll.body = window.body
     window.surfaceHeading = textAt(window.body, "GameFontNormal", 4, 3)
+    window.surfaceHeading:SetTextColor(0.93, 0.76, 0.45)
     window.surfaceHeading:SetText("On screen")
     window.visibilityHeading = textAt(window.body, "GameFontNormal", 4, 151)
+    window.visibilityHeading:SetTextColor(0.93, 0.76, 0.45)
     window.visibilityHeading:SetText("Visibility rules")
     window.hawkHint = textAt(window.body, "GameFontHighlightSmall", 4, 69)
     window.hawkHint:SetWidth(405)
@@ -593,15 +775,20 @@ local function build()
     end)
     window.remove:SetPoint("TOPLEFT", 155, -62)
     window.pickerHeading = textAt(window.body, "GameFontNormal", 4, 98)
-    window.message = textAt(window, "GameFontHighlightSmall", 16, 410)
+    window.pickerHeading:SetTextColor(0.93, 0.76, 0.45)
+    local footerRule = rect(window, {0.56, 0.46, 0.30, 0.45}, "BORDER")
+    footerRule:SetPoint("BOTTOMLEFT", 14, 45)
+    footerRule:SetSize(622, 1)
+    window.message = textAt(window, "GameFontHighlightSmall", 16, 407)
     window.message:SetWidth(443)
+    window.message:SetTextColor(1, 0.80, 0.42)
     button(window, 128, "Reset to defaults", function()
         draft, page, advanced = F.copy(F.defaults), "General", false
         render()
         window.message:SetText("Defaults are staged. Save to apply or Cancel to keep your settings.")
-    end):SetPoint("BOTTOMLEFT", 15, 13)
-    button(window, 72, "Cancel", function() window:Hide() end):SetPoint("BOTTOMRIGHT", -95, 13)
-    button(window, 72, "Save", function() saveChanges() end):SetPoint("BOTTOMRIGHT", -15, 13)
+    end):SetPoint("BOTTOMLEFT", 15, 14)
+    button(window, 72, "Cancel", function() window:Hide() end):SetPoint("BOTTOMRIGHT", -95, 14)
+    button(window, 72, "Save", function() saveChanges() end, true):SetPoint("BOTTOMRIGHT", -15, 14)
     UISpecialFrames[#UISpecialFrames + 1] = "ForeverPetModesSettings"
 end
 

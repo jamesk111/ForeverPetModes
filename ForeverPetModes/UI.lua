@@ -12,6 +12,41 @@ local function label(parent, font)
     return parent:CreateFontString(nil, "OVERLAY", font or "GameFontNormal")
 end
 
+-- Use the same font as the visible caption. The side gutters stay fixed as
+-- selection and warning states change, so switching profiles never moves text.
+local function profileTextLayout(panel, d, border)
+    local insideHeight = math.max(1, math.floor(d.height - 2 * border))
+    local minimum = math.min(10, insideHeight)
+    local maximum = math.max(minimum, math.min(14, math.floor(d.height * 0.48), insideHeight))
+    local mark = math.min(15, math.max(9, math.floor(d.height * 0.45)))
+    local pad = math.max(3, border + 1)
+    local left = pad + mark + 1
+    local right = 3 + math.ceil(panel.warningMeasure:GetUnboundedStringWidth()) + 1
+    local cell = 40
+    if not d.icons then
+        local measure = panel.profileMeasure
+        measure:SetFontHeight(minimum)
+        for _, profile in ipairs(d.profiles) do
+            measure:SetText(profile.label)
+            cell = math.max(cell, math.ceil(measure:GetUnboundedStringWidth()) + left + right + 2)
+        end
+    end
+    return cell, left, right, mark, minimum, maximum
+end
+
+local function sharedProfileFontHeight(measure, profiles, available, minimum, maximum)
+    local size = maximum
+    measure:SetFontHeight(size)
+    for _, profile in ipairs(profiles) do
+        measure:SetText(profile.label)
+        while size > minimum and math.ceil(measure:GetUnboundedStringWidth()) + 2 > available do
+            size = size - 1
+            measure:SetFontHeight(size)
+        end
+    end
+    return size
+end
+
 local function showTarget(b, state)
     GameTooltip:SetOwner(b, "ANCHOR_TOP")
     GameTooltip:SetText(b.profile.label)
@@ -38,15 +73,17 @@ local function actionButton(parent, template, name)
     b.edge:SetAllPoints()
     b.edge:SetColorTexture(0.44, 0.39, 0.30)
     b.fill = b:CreateTexture(nil, "BORDER")
+    b.rim = b:CreateTexture(nil, "BORDER", nil, 3)
+    b.rim:SetAllPoints()
+    F.skinTexture(b.rim, "Edge", 6, 4)
     local light = b:CreateTexture(nil, "BORDER", nil, 1)
-    light:SetPoint("TOPLEFT", b.fill, "TOPLEFT")
-    light:SetPoint("TOPRIGHT", b.fill, "TOPRIGHT")
-    light:SetHeight(1)
-    light:SetColorTexture(1, 0.94, 0.80, 0.07)
+    light:SetAllPoints(b.fill)
+    F.surfaceGradient(light, 0.12)
     b.icon = b:CreateTexture(nil, "ARTWORK")
     b.icon:SetPoint("CENTER")
     b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     b.text = label(b, "GameFontHighlightSmall")
+    b.text:SetTextColor(1, 0.93, 0.77)
     b.text:SetPoint("CENTER")
     b.text:SetWordWrap(false)
     local hover = b:CreateTexture(nil, "HIGHLIGHT")
@@ -60,6 +97,10 @@ local function actionButton(parent, template, name)
 end
 
 local function insetFill(button, border, left)
+    button.rim:SetShown(border > 0)
+    button.rim:ClearAllPoints()
+    button.rim:SetPoint("TOPLEFT", left == 0 and -1 or 0, 0)
+    button.rim:SetPoint("BOTTOMRIGHT")
     button.fill:ClearAllPoints()
     button.fill:SetPoint("TOPLEFT", left or border, -border)
     button.fill:SetPoint("BOTTOMRIGHT", -border, border)
@@ -67,10 +108,15 @@ end
 
 local function newButton(parent, name)
     local b = actionButton(parent, "InsecureActionButtonTemplate", name)
+    F.skinTexture(b.fill, "Face")
     b.mark = b:CreateTexture(nil, "OVERLAY")
-    b.mark:SetTexture("Interface\\Buttons\\UI-CheckBox-Check")
+    F.skinSymbol(b.mark, "check")
     b.mark:SetSize(17, 17)
-    b.mark:SetPoint("LEFT", 2, 0)
+    b.mark:SetPoint("LEFT", 5, 0)
+    b.selection = b:CreateTexture(nil, "ARTWORK")
+    b.selection:SetPoint("BOTTOMLEFT", b.fill, "BOTTOMLEFT")
+    b.selection:SetPoint("BOTTOMRIGHT", b.fill, "BOTTOMRIGHT")
+    b.selection:SetHeight(1)
     b.warning = label(b, "GameFontNormal")
     b.warning:SetPoint("TOPRIGHT", -3, -1)
     b.warning:SetText("|cffffc04d!|r")
@@ -81,37 +127,125 @@ local function newButton(parent, name)
     return b
 end
 
-local function createDivider(panel)
-    local b = CreateFrame("Button", nil, panel)
-    b:SetWidth(metrics.dividerWidth)
-    local function rail(startPoint, startOffset, endPoint, endOffset)
-        local line = b:CreateTexture(nil, "BACKGROUND")
-        line:SetWidth(1)
-        line:SetPoint("TOP", b, startPoint, 0, startOffset)
-        line:SetPoint("BOTTOM", b, endPoint, 0, endOffset)
-        line:SetColorTexture(0.48, 0.44, 0.35, 0.42)
-        return line
-    end
-    b.upperRail = rail("TOP", 0, "CENTER", 8)
-    b.lowerRail = rail("CENTER", -8, "BOTTOM", 0)
-    b.arrow = b:CreateTexture(nil, "OVERLAY")
-    b.arrow:SetAtlas("common-icon-forwardarrow")
-    b.arrow:SetSize(10, 10)
-    b.arrow:SetPoint("CENTER")
-    b.arrow:SetVertexColor(0.71, 0.69, 0.62)
-    b:SetScript("OnClick", F.togglePetControls)
+local function headerButton(panel, caption, hint, click)
+    local b = actionButton(panel)
+    b:SetSize(22, 20)
+    insetFill(b, 1)
+    b.fill:SetColorTexture(0.095, 0.10, 0.09)
+    b.text:SetText(caption)
+    b:SetScript("OnClick", function()
+        if not InCombatLockdown() then click() end
+    end)
     b:SetScript("OnEnter", function(self)
-        self.arrow:SetVertexColor(1, 0.91, 0.68)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText(F.db.petControlsCollapsed and "Expand pet controls" or "Collapse pet controls")
+        GameTooltip:SetText(hint())
         if InCombatLockdown() then GameTooltip:AddLine("Available after combat.", 1, 1, 1) end
         GameTooltip:Show()
     end)
-    b:SetScript("OnLeave", function(self)
-        self.arrow:SetVertexColor(0.71, 0.69, 0.62)
-        GameTooltip:Hide()
-    end)
+    b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return b
+end
+
+local function createStanceControl(panel)
+    local button = CreateFrame("Button", nil, panel.footer)
+    button:SetPoint("LEFT", panel.status, "LEFT", -4, 0)
+    local fill = panel.footer:CreateTexture(nil, "BACKGROUND")
+    fill:SetAllPoints(button)
+    fill:SetColorTexture(0.08, 0.085, 0.075, 0.85)
+    panel.stanceBg = fill
+    local bezel = panel.footer:CreateTexture(nil, "BORDER")
+    bezel:SetAllPoints(button)
+    F.skinTexture(bezel, "Edge", 6, 4)
+    bezel:SetVertexColor(0.53, 0.51, 0.47)
+    panel.stanceBezel = bezel
+    local arrow = button:CreateTexture(nil, "OVERLAY")
+    arrow:SetAtlas("common-icon-forwardarrow")
+    arrow:SetRotation(-math.pi / 2)
+    arrow:SetSize(11, 11)
+    arrow:SetPoint("RIGHT", -4, 0)
+    local hover = button:CreateTexture(nil, "HIGHLIGHT")
+    hover:SetAllPoints()
+    hover:SetColorTexture(1, 0.91, 0.72, 0.12)
+    button.hoverTexture = hover
+    local menu = CreateFrame("Frame", nil, button)
+    menu:SetFrameStrata("DIALOG")
+    menu:SetClampedToScreen(true)
+    menu:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -2)
+    menu:SetWidth(128)
+    local background = menu:CreateTexture(nil, "BACKGROUND")
+    background:SetAllPoints()
+    background:SetColorTexture(0.04, 0.045, 0.04, 1)
+    local border = menu:CreateTexture(nil, "BORDER")
+    border:SetAllPoints()
+    F.skinTexture(border, "Edge", 6, 4)
+    border:SetVertexColor(0.74, 0.70, 0.58)
+    menu:Hide()
+    menu.choices = {}
+    for _, stance in ipairs({"Defensive", "Passive", "Assist", "Aggressive"}) do
+        local option = actionButton(menu, "InsecureActionButtonTemplate")
+        option.icon:ClearAllPoints()
+        option.icon:SetSize(15, 15)
+        option.icon:SetPoint("LEFT", 7, 0)
+        option.icon:SetTexture(_G["PET_" .. stance:upper() .. "_TEXTURE"] or 132110)
+        option.icon:Show()
+        option.text:ClearAllPoints()
+        option.text:SetPoint("LEFT", 27, 0)
+        option.text:SetPoint("RIGHT", -6, 0)
+        option.text:SetJustifyH("LEFT")
+        option.text:SetText(stance)
+        option:SetSize(124, 23)
+        insetFill(option, 1)
+        option.fill:SetColorTexture(0.12, 0.13, 0.11)
+        option.stance = stance
+        F.prepareManualClick(option, function(state)
+            return F.macro({stance=stance, rules={}}, state)
+        end, function() menu:Hide() end)
+        table.insert(menu.choices, option)
+    end
+    menu:RegisterEvent("GLOBAL_MOUSE_DOWN")
+    menu:RegisterEvent("PLAYER_REGEN_DISABLED")
+    menu:SetScript("OnEvent", function(_, event)
+        if event == "PLAYER_REGEN_DISABLED" then menu:Hide() return end
+        local overCompact = panel.compactStance and panel.compactStance:IsMouseOver()
+        if menu:IsShown() and not InCombatLockdown() and not menu:IsMouseOver() and not button:IsMouseOver() and not overCompact then
+            menu:Hide()
+        end
+    end)
+    local function toggleStanceMenu(anchor)
+        if InCombatLockdown() then return end
+        if menu:IsShown() and menu.owner == anchor then menu:Hide() return end
+        local state = F.readPet()
+        local count = 0
+        local menuWidth = anchor == button and math.max(128, panel.contentWidth or 128) or 132
+        menu:SetWidth(menuWidth)
+        menu:ClearAllPoints()
+        menu:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 0, -2)
+        for _, option in ipairs(menu.choices) do
+            local available = not state.reason and state.slots[option.stance] ~= nil
+            option:SetShown(available)
+            if available then
+                local macro = F.macro({stance=option.stance, rules={}}, state)
+                option:SetEnabled(macro ~= nil and state.stance ~= option.stance)
+                option:SetSize(menuWidth - 4, 23)
+                option.icon:SetTexture(_G["PET_" .. option.stance:upper() .. "_TEXTURE"] or 132110)
+                option:SetPoint("TOPLEFT", 2, -2 - count * 24)
+                option.text:SetTextColor(1, state.stance == option.stance and 0.79 or 0.95, state.stance == option.stance and 0.45 or 0.9)
+                count = count + 1
+            end
+        end
+        menu.owner = anchor
+        menu:SetHeight(4 + count * 24)
+        menu:SetShown(count > 0)
+        GameTooltip:Hide()
+    end
+    button:SetScript("OnEnter", function()
+        GameTooltip:SetOwner(button, "ANCHOR_TOP")
+        GameTooltip:SetText(InCombatLockdown() and "Change stance after combat" or "Choose pet stance")
+        GameTooltip:Show()
+    end)
+    button:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    button:SetScript("OnClick", function() toggleStanceMenu(button) end)
+    panel.stanceControl, panel.stanceMenu, panel.toggleStanceMenu = button, menu, toggleStanceMenu
 end
 
 local function createCallCard()
@@ -262,22 +396,81 @@ end
 function F.createPanel()
     local panel = CreateFrame("Frame", nil, UIParent, "SecureHandlerStateTemplate")
     F.panel = panel
+    panel.profileMeasure = label(panel, "GameFontHighlightSmall")
+    panel.profileMeasure:SetWordWrap(false)
+    panel.profileMeasure:Hide()
+    panel.warningMeasure = label(panel, "GameFontNormal")
+    panel.warningMeasure:SetText("!")
+    panel.warningMeasure:Hide()
     panel:SetMovable(true)
     panel:SetClampedToScreen(true)
     panel:EnableMouse(true)
     panel:RegisterForDrag("LeftButton")
     panel.bg = panel:CreateTexture(nil, "BACKGROUND")
+    F.skinTexture(panel.bg, "Panel", 20, 13)
+    panel.crest = panel:CreateTexture(nil, "ARTWORK")
+    F.skinTexture(panel.crest, "Crest")
     panel.title = label(panel, "GameFontNormalSmall")
     panel.title:SetWordWrap(false)
-    panel.title:SetText("Forever Pet Modes")
+    panel.title:SetText("Pet Control")
     F.createIndicators(panel)
-    panel.divider = createDivider(panel)
+    createStanceControl(panel)
+    panel.viewToggle = headerButton(panel, "−", function()
+        return panel.compact and "Expand pet control panel" or "Switch to compact strip"
+    end, F.togglePetControls)
+    panel.settingsButton = headerButton(panel, "", function() return "Open settings" end, F.openSettings)
+    F.skinTexture(panel.settingsButton.icon, "Gear")
+    panel.settingsButton.icon:SetSize(17, 17)
+    panel.columnRule = panel:CreateTexture(nil, "BORDER")
+    panel.columnRule:SetColorTexture(0.54, 0.46, 0.29, 0.55)
+    panel.columnRule:SetWidth(1)
+    panel.compactRule1 = panel:CreateTexture(nil, "BORDER")
+    panel.compactRule1:SetColorTexture(0.54, 0.46, 0.29, 0.45)
+    panel.compactRule1:SetWidth(1)
+    panel.compactRule1:Hide()
+    panel.compactRule2 = panel:CreateTexture(nil, "BORDER")
+    panel.compactRule2:SetColorTexture(0.54, 0.46, 0.29, 0.45)
+    panel.compactRule2:SetWidth(1)
+    panel.compactRule2:Hide()
+    local stanceBadge = CreateFrame("Button", nil, panel)
+    stanceBadge:SetSize(18, 18)
+    stanceBadge:EnableMouse(true)
+    stanceBadge:RegisterForClicks("LeftButtonUp")
+    stanceBadge.fill = stanceBadge:CreateTexture(nil, "BACKGROUND")
+    stanceBadge.fill:SetAllPoints()
+    stanceBadge.fill:SetColorTexture(0.09, 0.10, 0.09, 0.95)
+    stanceBadge.icon = stanceBadge:CreateTexture(nil, "ARTWORK")
+    stanceBadge.icon:SetPoint("TOPLEFT", 2, -2)
+    stanceBadge.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    stanceBadge.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    stanceBadge.rim = stanceBadge:CreateTexture(nil, "OVERLAY")
+    stanceBadge.rim:SetAllPoints()
+    F.skinTexture(stanceBadge.rim, "Edge", 6, 4)
+    stanceBadge.rim:SetVertexColor(0.74, 0.68, 0.52)
+    local badgeHover = stanceBadge:CreateTexture(nil, "HIGHLIGHT")
+    badgeHover:SetAllPoints()
+    badgeHover:SetColorTexture(1, 0.91, 0.72, 0.14)
+    stanceBadge:SetScript("OnClick", function(self)
+        if panel.toggleStanceMenu then panel.toggleStanceMenu(self) end
+    end)
+    stanceBadge:SetScript("OnEnter", function(self)
+        if not self.stance then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetText("Stance: " .. self.stance)
+        GameTooltip:AddLine(InCombatLockdown() and "Change stance after combat." or "Click to change stance.", 0.85, 0.82, 0.72)
+        GameTooltip:Show()
+    end)
+    stanceBadge:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    stanceBadge:Hide()
+    panel.compactStance = stanceBadge
+    panel.bears = panel:CreateTexture(nil, "BACKGROUND", nil, 2)
+    F.skinTexture(panel.bears, "Bears")
+    panel.bears:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 5, 5)
     F.createPetControls(panel, actionButton)
     panel.resizeGrip = createResizeGrip(panel)
     panel.callCard = createCallCard()
     panel.callCard:SetPoint("TOPLEFT", panel, "TOPLEFT")
     panel.bg:SetPoint("TOPLEFT", panel, "TOPLEFT")
-    panel.bg:SetPoint("BOTTOMRIGHT", panel.footer, "BOTTOMRIGHT", metrics.padding, -metrics.gripSize)
     local function startMoving()
         if not F.db.locked and not InCombatLockdown() then panel:StartMoving() end
     end
@@ -292,17 +485,30 @@ function F.createPanel()
     panel:SetScript("OnDragStop", stopMoving)
     local strip = CreateFrame("Frame", nil, panel)
     strip:SetPoint("TOPLEFT", panel, "TOPLEFT")
-    panel.title:SetPoint("CENTER", strip, "CENTER")
+    panel.title:SetTextColor(0.83, 0.81, 0.68)
     strip:EnableMouse(true)
     strip:RegisterForDrag("LeftButton")
     strip:SetScript("OnDragStart", startMoving)
     strip:SetScript("OnDragStop", stopMoving)
     strip.mark = strip:CreateTexture(nil, "ARTWORK")
     strip.mark:SetSize(26, 2)
-    strip.mark:SetPoint("CENTER")
+    strip.mark:SetPoint("BOTTOM", 0, 3)
     strip.mark:SetColorTexture(0.56, 0.52, 0.43, 0.65)
-    strip:SetScript("OnEnter", function(self) self.mark:SetColorTexture(0.90, 0.83, 0.68) end)
-    strip:SetScript("OnLeave", function(self) self.mark:SetColorTexture(0.56, 0.52, 0.43, 0.65) end)
+    strip:SetScript("OnEnter", function(self)
+        self.mark:SetColorTexture(0.90, 0.83, 0.68)
+        if panel.compact then
+            panel.crest:SetVertexColor(1, 0.96, 0.82)
+            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetText("Pet Control")
+            GameTooltip:AddLine("Drag to move panel.", 1, 1, 1)
+            GameTooltip:Show()
+        end
+    end)
+    strip:SetScript("OnLeave", function(self)
+        self.mark:SetColorTexture(0.56, 0.52, 0.43, 0.65)
+        panel.crest:SetVertexColor(1, 1, 1)
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
     panel.dragStrip = strip
 end
 
@@ -314,10 +520,14 @@ function F.layout(resizing)
     local card = panel.callCard
     local border = PixelUtil.GetNearestPixelSize(d.border, panel:GetEffectiveScale(), d.border > 0 and 1 or 0)
     local n, pad, gap = #d.profiles, metrics.padding, metrics.gap
-    local header = d.title and (math.ceil(panel.title:GetStringHeight()) + gap) or 0
-    local cols = d.vertical and 1 or math.min(n, 4)
+    panel.compact = d.petControlsCollapsed
+    panel.stanceMenu:Hide()
+    local fullCols = d.vertical and 1 or math.min(n, 4)
+    local cols = panel.compact and math.min(n, 4) or fullCols
     local rows = math.ceil(n / cols)
-    local barWidth = cols * d.width + (cols - 1) * d.spacing
+    local minCell, leftInset, rightInset, markSize, minFont, maxFont = profileTextLayout(panel, d, border)
+    local preferredCell = math.max(d.width, minCell)
+    local barWidth = fullCols * preferredCell + (fullCols - 1) * d.spacing
     if not resizing then
         panel.hasCare = F.prepareCare(panel, d.showCare)
         card:SetScale(d.scale)
@@ -331,61 +541,138 @@ function F.layout(resizing)
         card:SetAttribute("*macrotext1", "/cast " .. revive .. "[@pet,noexists] " .. panel.callSpell)
         F.refreshCallCard()
     end
-    local hasControls = d.showRecall or d.showHappiness or hasCare
-    local expanded = hasControls and not d.petControlsCollapsed
-    panel.minColumnWidth = math.max(110, cols * 40 + (cols - 1) * d.spacing)
+    local expanded = not panel.compact
+    panel.minColumnWidth = math.max(110, fullCols * minCell + (fullCols - 1) * d.spacing)
     local leftWidth = d.columnWidth > 0 and math.max(panel.minColumnWidth, d.columnWidth) or math.max(150, barWidth)
-    local buttonWidth = d.columnWidth > 0 and (leftWidth - (cols - 1) * d.spacing) / cols or d.width
+    local buttonWidth = d.columnWidth > 0 and (leftWidth - (cols - 1) * d.spacing) / cols or preferredCell
     local badgeWidth = metrics.moodSize + gap + metrics.petNameWidth
-    local commandWidth = 3 * (d.icons and d.height or 48) + 2 * gap
+    if d.showPetNumbers then badgeWidth = metrics.moodSize + 2 * gap + 72 + metrics.meterNumberWidth end
+    local commandWidth = 3 * (d.icons and d.height or 64) + 2 * gap
     local rightWidth = math.max(d.showRecall and commandWidth or 0, d.showHappiness and badgeWidth or 0, hasCare and 92 or 0)
-    local dividerX = pad + leftWidth + gap
-    local rightX = dividerX + metrics.dividerWidth + gap
-    local folded = hasControls and not expanded
-    local extension = 2 * gap + metrics.dividerWidth + rightWidth
-    local width = leftWidth + 2 * pad + (expanded and extension or 0)
-    panel.foldedWidth = folded and extension or 0
-    local top = math.max(metrics.moveGutter, pad + header)
-    local headerInset = folded and metrics.dividerWidth or 0
-    panel.dragStrip:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -headerInset, 0)
-    panel.title:SetWidth(width - headerInset - 2 * pad)
-    panel.dragStrip:SetHeight(top)
-    panel.dragStrip:SetShown(not d.locked)
-    panel.dragStrip.mark:SetShown(not d.title)
-    panel.buttonHeight = top + rows * d.height + (rows - 1) * d.spacing + gap
-    panel.divider:ClearAllPoints()
-    if folded then
-        panel.divider:SetPoint("TOPRIGHT", panel, "TOPRIGHT")
-        panel.divider:SetHeight(top)
-    else
-        panel.divider:SetPoint("TOPLEFT", dividerX, -top)
-        panel.divider:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", dividerX, pad)
+    local rail = expanded and 38 or 24
+    local fullWidth = 2 * pad + 38 + leftWidth
+    if rightWidth > 0 then fullWidth = fullWidth + 2 * gap + metrics.dividerWidth + rightWidth end
+    local rightX = pad + rail + leftWidth + 2 * gap + metrics.dividerWidth
+    local width, top, rowHeight = fullWidth, d.title and 30 or 24, d.height
+    panel.compactSkillsWidth = d.skillDisplay == "Name only" and 172 or 118
+    if panel.compact then
+        local state = F.readPet()
+        local rowsNow = state.reason and {} or F.indicatorRows(state)
+        local hasStance = not state.reason and state.stance ~= nil
+        local bucket = math.min(2, #rowsNow)
+        local groupGap = 9
+        panel.compactSkillBucket = bucket
+        panel.compactHasStance = hasStance
+        if bucket == 0 then panel.compactSkillsWidth = 0
+        elseif bucket == 1 then panel.compactSkillsWidth = d.skillDisplay == "Name only" and 148 or 60
+        else panel.compactSkillsWidth = d.skillDisplay == "Name only" and 172 or 118 end
+        rowHeight = math.min(32, d.height)
+        local maxCompactWidth = d.icons and (rowHeight + 12) or 80
+        buttonWidth = math.max(minCell, math.min(preferredCell, maxCompactWidth))
+        local profilesWidth = cols * buttonWidth + (cols - 1) * d.spacing
+        panel.compactRule1X = pad + rail + profilesWidth + 4
+        rightX = pad + rail + profilesWidth + groupGap
+        panel.compactBadgeX = rightX
+        local badgeSpace = d.showHappiness and (badgeWidth + groupGap) or 0
+        if d.showHappiness and (hasStance or bucket > 0) then
+            panel.compactRule2X = rightX + badgeWidth + 4
+        else
+            panel.compactRule2X = nil
+        end
+        panel.compactStanceX = rightX + badgeSpace
+        panel.compactSkillsX = panel.compactStanceX + (hasStance and (18 + gap) or 0)
+        local trailingGap = (hasStance or bucket > 0) and groupGap or gap
+        width = panel.compactSkillsX + panel.compactSkillsWidth + trailingGap + 24 + pad
+        panel.compactRowHeight = math.max(rows * rowHeight + (rows - 1) * d.spacing,
+            d.showHappiness and metrics.moodSize or 0, metrics.chipHeight, 26)
+        top = pad
     end
-    panel.divider.upperRail:SetShown(expanded)
-    panel.divider.lowerRail:SetShown(expanded)
-    panel.divider.arrow:SetRotation(expanded and math.pi or 0)
-    panel.divider:SetShown(hasControls)
+    local captionHeight
+    if not d.icons then
+        captionHeight = sharedProfileFontHeight(panel.profileMeasure, d.profiles, buttonWidth - leftInset - rightInset, minFont, maxFont)
+    end
+    panel.columnRule:SetShown(expanded and rightWidth > 0)
+    if expanded then
+        local ruleX = rightX - gap - metrics.dividerWidth / 2
+        panel.columnRule:SetPoint("TOPLEFT", ruleX, -top)
+        panel.columnRule:SetPoint("BOTTOMLEFT", ruleX, pad)
+        panel.compactRule1:Hide()
+        panel.compactRule2:Hide()
+        panel.compactStance:Hide()
+    end
+    panel.foldedWidth = fullWidth - width
+    panel.bears:SetSize(rail + pad, math.min(118, top + rowHeight + 54))
+    panel.bears:SetAlpha(d.opacity * 0.87)
+    panel.bears:SetShown(expanded)
+    local headerY = math.max(6, math.floor((top - 20) / 2) + 1)
+    panel.title:SetWidth(math.max(1, width - 130))
+    panel.title:SetFontHeight(12)
+    panel.title:ClearAllPoints()
+    panel.title:SetPoint("LEFT", panel, "TOPLEFT", pad + rail, -(headerY + 10))
+    panel.title:SetJustifyH("LEFT")
+    panel.viewToggle:SetSize(panel.compact and 24 or 22, panel.compact and 26 or 20)
+    panel.viewToggle:ClearAllPoints()
+    panel.viewToggle:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -pad, panel.compact and -(pad + math.floor((panel.compactRowHeight - 26) / 2)) or -headerY)
+    panel.viewToggle.text:SetText(panel.compact and "+" or "−")
+    panel.settingsButton:ClearAllPoints()
+    panel.settingsButton:SetPoint("RIGHT", panel.viewToggle, "LEFT", -gap, 0)
+    panel.settingsButton:SetShown(expanded)
+    panel.dragStrip:ClearAllPoints()
+    panel.dragStrip:SetPoint("TOPLEFT", panel, "TOPLEFT")
+    if expanded then
+        panel.dragStrip:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(pad + 44 + 2 * gap), 0)
+        panel.dragStrip:SetHeight(top)
+    else
+        panel.dragStrip:SetSize(rail + pad, panel.compactRowHeight + 2 * pad)
+    end
+    panel.dragStrip:SetShown(not d.locked)
+    panel.dragStrip.mark:SetShown(expanded and not d.title)
+    panel.buttonHeight = top + rows * rowHeight + (rows - 1) * d.spacing + gap
     panel.moodIcon:ClearAllPoints()
     panel.moodIcon:SetPoint("TOPLEFT", rightX, -top)
-    F.sizePetBadge(panel.moodIcon, math.max(badgeWidth, rightWidth))
+    F.sizePetBadge(panel.moodIcon, expanded and math.max(badgeWidth, rightWidth) or badgeWidth)
     local nextRow = top + (d.showHappiness and metrics.moodSize + gap or 0)
     F.layoutPetCommands(panel, d, expanded, rightX, nextRow, rightWidth, border, insetFill)
     if d.showRecall then nextRow = nextRow + d.height + gap end
     F.layoutCare(panel, expanded and hasCare, rightX, nextRow, rightWidth, border, insetFill)
     panel.petColumnBottom = hasCare and nextRow + metrics.careHeight or nextRow - gap
     panel:SetWidth(width)
-    panel.resizeGrip:SetShown(not d.locked)
+    panel.resizeGrip:SetShown(expanded and not d.locked)
     panel.contentWidth = leftWidth
     panel.footer:ClearAllPoints()
-    panel.footer:SetPoint("TOPLEFT", pad, -panel.buttonHeight)
-    panel.footer:SetWidth(width - 2 * pad)
+    panel.status:SetShown(expanded)
+    panel.stanceControl:SetShown(expanded)
+    panel.stanceBezel:SetShown(expanded)
+    if panel.stanceBg then panel.stanceBg:SetShown(expanded) end
+    panel.statusInset = nil
+    if expanded then
+        panel.footer:SetPoint("TOPLEFT", pad + rail, -panel.buttonHeight)
+        panel.footer:SetWidth(leftWidth)
+    else
+        panel.footer:SetPoint("TOPLEFT", panel.compactSkillsX, -pad)
+        panel.footer:SetSize(panel.compactSkillsWidth, panel.compactRowHeight)
+        panel.abilities:ClearAllPoints()
+        panel.abilities:SetPoint("TOPLEFT")
+    end
+    -- The texture can follow live chip reflow even while the outer frame is locked.
+    panel.bg:ClearAllPoints()
+    panel.bg:SetPoint("TOPLEFT")
+    panel.bg:SetWidth(width)
+    panel.bg:SetPoint("BOTTOMLEFT", panel.footer, "BOTTOMLEFT",
+        expanded and -(pad + rail) or -panel.compactSkillsX, expanded and -metrics.gripSize or -pad)
     panel.measuredHeight = nil
     panel:ClearAllPoints()
     -- Keep the profile column in place as the panel changes width.
     local x = d.position.x - panel.foldedWidth * horizontalAnchor(d.position.point)
     panel:SetPoint(d.position.point, UIParent, d.position.relative, x, d.position.y)
-    panel.bg:SetColorTexture(0.07, 0.06, 0.05, d.opacity)
-    panel.title:SetShown(d.title)
+    panel.bg:SetAlpha(d.opacity)
+    panel.crest:SetAlpha(d.opacity)
+    panel.crest:ClearAllPoints()
+    panel.crest:SetPoint("CENTER", panel, "TOPLEFT", expanded and 25 or 18, expanded and -12 or -(pad + panel.compactRowHeight / 2))
+    -- Crop the existing crest to its central paw seal.
+    panel.crest:SetTexCoord(0.39, 0.61, 0, 1)
+    panel.crest:SetSize(expanded and 34 or 19, expanded and 28 or 16)
+    panel.title:SetShown(expanded and d.title)
     local used = {}
     for i, profile in ipairs(d.profiles) do
         local slot = tonumber(profile.favorite)
@@ -403,21 +690,38 @@ function F.layout(resizing)
         b:ClearAllPoints()
         local column = (i - 1) % cols
         local x = column * (buttonWidth + d.spacing)
-        local y = math.floor((i - 1) / cols) * (d.height + d.spacing)
+        local y = math.floor((i - 1) / cols) * (rowHeight + d.spacing)
+        if panel.compact and rows == 1 then y = math.floor((panel.compactRowHeight - rowHeight) / 2) end
         -- At compact spacing, adjacent profiles share one seam and the entire strip is clickable.
         local joined = d.spacing <= gap
         local joinLeft = joined and column > 0
         local joinRight = joined and column < cols - 1 and i < n
-        b:SetPoint("TOPLEFT", pad + x, -top - y)
-        b:SetSize(buttonWidth + (joinRight and d.spacing or 0), d.height)
+        b.compactTopOffset = panel.compact and rows == 1
+        b.compactLeftX = pad + rail + x
+        b.compactRowHeight = rowHeight
+        b:SetPoint("TOPLEFT", pad + rail + x, -top - y)
+        local actualWidth = buttonWidth + (joinRight and d.spacing or 0)
+        b:SetSize(actualWidth, rowHeight)
         insetFill(b, border, joinLeft and 0 or border)
-        b.text:SetText(profile.label)
-        b.text:ClearAllPoints()
-        b.text:SetPoint("CENTER", 4, 0)
-        b.text:SetWidth(math.max(12, buttonWidth - 28))
+        b.mark:SetSize(markSize, markSize)
+        b.mark:SetPoint("LEFT", leftInset - markSize - 1, 0)
+        if not d.icons then
+            b.text:SetText(profile.label)
+            local joinShift = joinRight and -(d.spacing / 2) or 0
+            b.text:SetPoint("CENTER", (leftInset - rightInset) / 2 + joinShift, 0)
+            b.text:SetWidth(actualWidth - leftInset - rightInset)
+            b.text:SetFontHeight(captionHeight)
+        end
         b.text:SetShown(not d.icons)
         b.icon:SetTexture(profile.icon)
-        local size = math.min(buttonWidth, d.height) - 2 * d.border - 4
+        b.icon:ClearAllPoints()
+        local size = markSize
+        if d.icons then
+            size = math.min(buttonWidth, rowHeight) - 2 * d.border - 4
+            b.icon:SetPoint("CENTER")
+        else
+            b.icon:SetPoint("LEFT", leftInset - markSize - 1, 0)
+        end
         b.icon:SetSize(size, size)
         b.icon:SetShown(d.icons)
         b:Show()
@@ -453,7 +757,7 @@ function F.layout(resizing)
         return
     end
     F.visibility()
-    if hasControls and GameTooltip:IsOwned(panel.divider) then panel.divider:GetScript("OnEnter")(panel.divider) end
+    if GameTooltip:IsOwned(panel.viewToggle) then panel.viewToggle:GetScript("OnEnter")(panel.viewToggle) end
 end
 
 function F.visibility()
@@ -486,6 +790,16 @@ function F.visibility()
     end
 end
 
+function F.recenterCompactProfiles(rowH)
+    for _, b in ipairs(buttons) do
+        if b and b:IsShown() and b.compactTopOffset and b.compactRowHeight then
+            local y = math.floor((rowH - b.compactRowHeight) / 2)
+            b:ClearAllPoints()
+            b:SetPoint("TOPLEFT", b.compactLeftX, -metrics.padding - y)
+        end
+    end
+end
+
 function F.paint(state)
     F.paintPetCommands(F.panel, state)
     local matches = {}
@@ -498,10 +812,20 @@ function F.paint(state)
         b.unavailable = InCombatLockdown() and "Available after combat." or
             (IsModifierKeyDown() and "Release the modifier key to apply this profile." or b.problem)
         local r, g, blue = F.rgb(active and profile.color or F.db.inactive)
-        b.fill:SetColorTexture(r, g, blue)
-        if active then b.edge:SetColorTexture(0.26 + 0.70 * r, 0.26 + 0.70 * g, 0.24 + 0.70 * blue)
-        else b.edge:SetColorTexture(0.40, 0.38, 0.32) end
+        if active then
+            b.fill:SetVertexColor(math.min(1, 0.06 + 1.22*r), math.min(1, 0.06 + 1.22*g), math.min(1, 0.04 + 1.22*blue))
+            b.rim:SetVertexColor(1, 0.96, 0.77)
+            b.selection:SetColorTexture(0.46 + 0.54 * r, 0.52 + 0.48 * g, 0.43 + 0.57 * blue)
+            b.text:SetTextColor(1, 0.99, 0.93)
+        else
+            b.rim:SetVertexColor(0.74, 0.72, 0.65)
+            b.fill:SetVertexColor(r, g, blue)
+            b.text:SetTextColor(0.93, 0.88, 0.78)
+        end
+        b.edge:SetColorTexture(0.13, 0.105, 0.068)
+        b.selection:SetShown(active)
         b.mark:SetShown(active)
+        b.icon:SetShown(F.db.icons)
         b.warning:SetShown(b.unavailable ~= nil or F.failedProfile == profile)
         if GameTooltip:IsOwned(b) then showTarget(b, state) end
     end

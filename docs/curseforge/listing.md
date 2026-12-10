@@ -12,48 +12,60 @@
 | Project icon | [Project avatar](icon.png) |
 | Source | [GitHub repository](https://github.com/jamesk111/ForeverPetModes) |
 | Issues | [Bug reports and feature requests](https://github.com/jamesk111/ForeverPetModes/issues) |
-| Install file | [ForeverPetModes-v0.4.2.zip](https://github.com/jamesk111/ForeverPetModes/releases/download/v0.4.2/ForeverPetModes-v0.4.2.zip) |
+| Install file | [ForeverPetModes-v0.5.0.zip](https://github.com/jamesk111/ForeverPetModes/releases/download/v0.5.0/ForeverPetModes-v0.5.0.zip) |
 
 ## Summary
 
-A hunter pet control panel for WoW Forever. Switch profiles, track stance and autocasts, command your pet, and feed it from your bags.
+A dark-gold hunter pet control HUD, compact strip, hawk timer tracker, and built-in Pet Training Guide with World Map hunting areas for WoW Forever.
 
 ## Description
 
-Switch your hunter pet from solo play to a dungeon with one click. The panel shows its current stance and which abilities have autocast on. A checkmark tells you when the pet matches a profile, even after a manual change on the pet bar.
+Switch your hunter pet from solo play to a dungeon with one click, fold the HUD into a single compact strip, track Summon Hawk timers, and look up every pet skill rank and teaching beast without leaving the game.
 
 ## Start with Solo and Dungeon
 
 1. Summon your pet and put Growl and the stance controls on its pet bar.
 2. Outside combat, click **Solo** for Defensive stance with Growl on, or **Dungeon** for Passive stance with Growl off.
-3. Type `/fpm` to customize the panel and save your settings. It appears on Hunters by default.
+3. Click **−** to fold into the compact strip, or click **+** to expand the full panel again. Change stance or toggle individual autocasts directly on either layout without overwriting your saved profiles.
+4. Type `/fpm` to customize profiles, layout, keybindings and visibility rules (enabled on Hunters by default).
 
-![Solo selected with Defensive stance, Growl on, and Bear’s health and XP beside its commands](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.4.0/docs/curseforge/control-panel.png)
+![The full dark-gold Pet Control panel with Solo active, Bear's live portrait, HP/XP bars, framed Attack/Follow/Stay commands, Mend/Feed care buttons, and the docked Summon Hawk tracker](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.5.0/docs/curseforge/control-panel.png)
 
-## Pet commands and care
+![The compact strip with Solo and Dungeon profiles, pet vitals, clickable stance badge, autocast toggles, and docked Summon Hawk tracker](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.5.0/docs/curseforge/compact-strip.png)
 
-- **Attack, Follow and Stay** are beside the profiles. Right-click a command, profile or care button outside combat to set its shortcut.
-- **Mend** changes to **Revive** when your pet dies. When you dismiss your pet, click its portrait to call it back.
-- **Feed** opens a row of food your pet can eat. Outside combat, click a food icon to feed one piece from your bags.
-- **Pet status** shows happiness, level, health and XP. Hover over your pet’s badge for loyalty, diet and other details.
+## Pet Training Guide and World Map markers
+
+- Click your pet’s portrait (or type `/fpm training`) to open the **Pet Training Guide**, covering all 32 skills and 155 ranks for Forever 1.60.1.
+- Filter by **My pet** or **All skills**, search by skill, beast or zone, inspect rank costs and pet-vs-hunter knowledge, and use **Track rank** to keep your goal pinned through stable swaps and taming trips.
+- Click **Show on map** to open the World Map to a Pet Trainer’s exact spot or highlight a wild teaching beast’s hunting territory, or use **Set waypoint** to drop a map pin on demand.
+- Hover over wild beasts in the world for teachable rank hints (configurable under **Pet controls → Beast training tooltips**).
+
+![The Pet Training Guide showing Bear's rank progression, Claw rank 5 requirements, teaching beasts with level ranges and zones, and Show on map / Set waypoint / Track rank controls](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.5.0/docs/curseforge/training-guide.png)
+
+## Pet commands, vitals and care
+
+- **Attack, Follow and Stay** display shortcuts from your Blizzard pet bar (or optional addon bindings). Right-click any profile, command or care button outside combat to bind a key.
+- **Mend** changes to **Revive** when your pet dies, and dismiss/absence swaps the panel to a quick **Call Pet** portrait card.
+- **Feed** opens a tray of edible food from your bags just below the panel.
+- **Pet status** shows live portrait, happiness, HP and XP (with toggleable current/maximum numbers). Hover anywhere on the pet badge for full stats, loyalty, diet and autocasts.
 
 ## Summon Hawk timers
 
-Each active hawk gets a countdown. The hawk on the left expires first. In the screenshot, **2/2** means both hawks are out. The **~** before a time means it’s an estimate.
+Each active hawk gets a countdown and shrinking progress bar, with the next to expire on the left (`2/2` when both are summoned; `~` marks an estimated timer when combat data is restricted). Drag the tracker outside combat or use **Hawk tracker → Save & move tracker** to place it anywhere, and keep it visible even with the main panel hidden.
 
-![Two summoned hawks with about 10 and 17 seconds remaining](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.4.1/docs/curseforge/hawk-timers.png)
-
-Drag the timer outside combat. Open **Hawk tracker → Save & move tracker** to position it with no hawks out. The tracker can stay visible with the main panel hidden. Right-click the unlocked timer to dock it again.
+![Two summoned hawks with about 10 and 17 seconds remaining](https://raw.githubusercontent.com/jamesk111/ForeverPetModes/v0.5.0/docs/curseforge/hawk-timers.png)
 
 ## Customize the panel
 
-In `/fpm`, choose **New profile** to set a stance and autocasts, or duplicate an existing profile. Pin skills, show icons or names, resize the panel, or fold away the pet commands. By default, left-click the minimap button to show or hide the main panel and right-click for settings. You can swap those clicks.
+In `/fpm`, create **Custom profiles**, pin specific abilities, switch skill badges between icon, name or both, resize the panel or swap minimap clicks. Bundled training catalog data includes its MIT attribution notice (`TRAINING-LICENSE.txt`).
 
-[See the food picker and pet details in the gallery](https://www.curseforge.com/wow/addons/forever-pet-modes/gallery) · [Report an issue or suggest a feature](https://github.com/jamesk111/ForeverPetModes/issues) · [Source code](https://github.com/jamesk111/ForeverPetModes)
+[See all screenshots in the gallery](https://www.curseforge.com/wow/addons/forever-pet-modes/gallery) · [Report an issue or suggest a feature](https://github.com/jamesk111/ForeverPetModes/issues) · [Source code](https://github.com/jamesk111/ForeverPetModes)
 
 ## Gallery captions
 
-- [Pet control panel](control-panel.png) — Solo is active. Bear’s health and XP appear beside its level, above the commands and care buttons.
-- [Pet details](pet-details.png) — Hover the pet badge to see happiness, experience, loyalty, diet and autocasts.
-- [Feed Pet](food-picker.png) — Click Feed to see food your pet can eat and how much you have in your bags.
-- [Summon Hawk timers](hawk-timers.png) — Both hawks are out (2/2). Their estimated time remaining is 10 and 17 seconds, with the first to expire on the left.
+- [Full control panel](control-panel.png) — Bespoke dark-gold panel with Solo active, Bear’s live portrait, HP/XP bars, commands, care spells, and docked hawk tracker.
+- [Compact strip](compact-strip.png) — Folded horizontal strip keeping profiles, HP/XP, clickable stance badge, autocast toggles, and hawk tracker within reach.
+- [Pet Training Guide](training-guide.png) — Built-in 32-skill rank guide with pet-vs-hunter tracking, beast level ranges, and World Map / waypoint controls.
+- [Pet details](pet-details.png) — Hover the pet badge in either layout to see happiness, experience, loyalty, diet and autocasts.
+- [Feed Pet](food-picker.png) — Click Feed to pick edible food stacks directly from your bags.
+- [Summon Hawk timers](hawk-timers.png) — Both hawks active (`2/2`) with next-expiring countdown on the left.

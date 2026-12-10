@@ -55,7 +55,9 @@ local function refreshSoon()
 end
 
 local function command(message)
-    if message:lower():match("^%s*status%s*$") then
+    if message:lower():match("^%s*training%s*$") then
+        F.openTrainingGuide()
+    elseif message:lower():match("^%s*status%s*$") then
         local s = F.refresh()
         local version, build, _, toc = GetBuildInfo()
         F.say(version .. "." .. build .. " / interface " .. toc)
@@ -88,6 +90,7 @@ events:SetScript("OnEvent", function(self, event, unit)
         self:UnregisterEvent(event)
         F.db = F.loadSettings(ForeverPetModesDB)
         ForeverPetModesDB = F.db
+        F.training.start()
         SLASH_FOREVERPETMODES1 = "/fpm"
         SlashCmdList.FOREVERPETMODES = command
         for _, name in ipairs({ "PLAYER_LOGIN", "PLAYER_ENTERING_WORLD", "PLAYER_REGEN_ENABLED",
@@ -105,6 +108,7 @@ events:SetScript("OnEvent", function(self, event, unit)
         self:RegisterUnitEvent("UNIT_PORTRAIT_UPDATE", "pet")
     elseif event == "PLAYER_LOGIN" or event == "PLAYER_REGEN_ENABLED" or event == "PLAYER_ENTERING_WORLD" then
         if event == "PLAYER_ENTERING_WORLD" then
+            if F.panel then F.panel.moodIcon.portraitDirty = true end
             F.clickSerial = (F.clickSerial or 0) + 1
             F.pending, F.failedProfile = nil, nil
         end
@@ -112,6 +116,7 @@ events:SetScript("OnEvent", function(self, event, unit)
     elseif event == "UNIT_PET" and unit ~= "player" then
         return
     elseif F.panel and F.classVisible then
+        if event == "UNIT_PET" or event == "UNIT_PORTRAIT_UPDATE" then F.panel.moodIcon.portraitDirty = true end
         if F.panel.callSpell and (event == "UNIT_PET" or event == "UNIT_NAME_UPDATE" or event == "UNIT_PORTRAIT_UPDATE"
             or event == "PET_STABLE_UPDATE" or event == "PET_STABLE_CLOSED") then F.refreshCallCard() end
         if (event == "UNIT_POWER_UPDATE" or event == "UNIT_MAXPOWER")
