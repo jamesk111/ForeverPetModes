@@ -120,10 +120,11 @@ local function makeBadge()
     end)
     badge:SetScript("OnEnter", function(self)
         if not canMove() then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
         GameTooltip:SetText("Summoned hawks")
+        GameTooltip:AddLine("Readable timers show the earliest expiry first. Restricted timers use slot order.", 0.84, 0.82, 0.76, true)
         GameTooltip:AddLine("Drag to move. Right-click to reattach.", 1, 1, 1)
-        GameTooltip:Show()
+        F.showTooltip(self.anchor ~= UIParent and F.panel or nil)
     end)
     badge:SetScript("OnLeave", function(self)
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
@@ -226,14 +227,18 @@ local function paintLane(lane, bird, now)
     end
     lane.nativeBar:Hide()
     local remaining = bird and bird.ends - now or 0
-    local seconds = math.ceil(remaining)
+    -- A native-only timer uses %.0f. Preserve its rounding policy for this
+    -- summon after combat without reading back any restricted widget value.
+    local seconds = bird and bird.nativeRounding and tonumber(string.format("%.0f",remaining))
+        or math.ceil(remaining)
     if bird then
         -- Slot timing can arrive a tick later than the cast. Hold that tick
         -- until the authoritative clock catches up, without shortening its life.
         seconds = math.min(seconds, bird.shownSeconds or seconds)
         bird.shownSeconds = seconds
     end
-    local text = bird and ((bird.estimated and "~" or "") .. seconds .. "s") or "—"
+    local countdown = seconds == 0 and "<1s" or seconds .. "s"
+    local text = bird and ((bird.estimated and "~" or "") .. countdown) or "—"
     if text ~= lane.text then
         lane.text = text
         lane.label:SetText(text)
@@ -355,6 +360,7 @@ local function pendingCast(start)
 end
 
 local function syncSlot(slot, now, changed)
+    local fromNative = nativeSlots[slot] ~= nil
     nativeSlots[slot] = nil
     if trace then trace.stage = "read slot " .. slot end
     local present, name, start, duration, icon, _, id = GetTotemInfo(slot)
@@ -385,7 +391,7 @@ local function syncSlot(slot, now, changed)
             table.remove(birds, index)
             bound = nil
         end
-        local bird = bound or pending or {}
+        local bird = bound or pending or {nativeRounding=fromNative}
         if bound and pending then table.remove(birds, pendingIndex) end
         if not bound and not pending then birds[#birds + 1] = bird end
         bird.start, bird.ends = start, type(left) == "number" and now + left or start + duration

@@ -35,9 +35,11 @@ end
 
 local function tooltip(button)
     local food = button.food
-    GameTooltip:SetOwner(button, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(button, "ANCHOR_NONE")
     GameTooltip:SetBagItem(food.bag, food.slot)
-    GameTooltip:Show()
+    GameTooltip:AddLine(food.id==ForeverPetModesFavoriteFood and "Right-click to remove the favorite."
+        or "Right-click to mark as favorite food.", 0.96, 0.78, 0.44)
+    F.showTooltip(F.panel)
 end
 
 local redraw
@@ -54,7 +56,11 @@ local function newChoice(tray)
     b.count = b:CreateFontString(nil, "OVERLAY", "NumberFontNormal")
     b.count:SetPoint("BOTTOMRIGHT", -2, 2)
     b:SetHighlightTexture("Interface\\Buttons\\ButtonHilight-Square", "ADD")
-    b:RegisterForClicks("LeftButtonUp")
+    b.star = b:CreateTexture(nil, "OVERLAY")
+    b.star:SetTexture("Interface\\TargetingFrame\\UI-RaidTargetingIcon_1")
+    b.star:SetSize(15,15)
+    b.star:SetPoint("TOPLEFT",-2,2)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     b:SetAttribute("useOnKeyDown", false)
     b:SetAttribute("*spell1", 6991)
     b:SetScript("OnEnter", tooltip)
@@ -63,11 +69,16 @@ local function newChoice(tray)
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     b:SetScript("OnMouseDown", function(self) self.pressedID = self.food and self.food.id end)
-    b:SetScript("PreClick", function(self)
+    b:SetScript("PreClick", function(self, mouse)
         if not canFeed() or not tray:IsVisible() or SpellIsTargeting() or GetCursorInfo() then return end
         local food = self.food
         local info = food and edibleSlot(food.bag, food.slot)
         if not info or info.itemID ~= food.id or (self.pressedID and self.pressedID ~= food.id) then return end
+        if mouse == "RightButton" then
+            if ForeverPetModesFavoriteFood == food.id then ForeverPetModesFavoriteFood = nil
+            else ForeverPetModesFavoriteFood = food.id end
+            return
+        end
         self:SetAttribute("*target-bag1", food.bag)
         self:SetAttribute("*target-slot1", food.slot)
         self:SetAttribute("*type1", "spell")
@@ -104,6 +115,7 @@ redraw = function(tray)
         local b = tray.choices[i] or newChoice(tray)
         tray.choices[i], b.food = b, foods[offset + i]
         b.icon:SetTexture(b.food.icon)
+        b.star:SetShown(b.food.id == ForeverPetModesFavoriteFood)
         b.count:SetText(b.food.count > 1 and b.food.count or "")
         b:ClearAllPoints()
         b:SetPoint("TOPLEFT", padding + ((i - 1) % cols) * (size + gap), -padding - math.floor((i - 1) / cols) * (size + gap))
@@ -173,6 +185,7 @@ end
 
 function F.toggleFoodPicker(feed, mouse)
     if mouse ~= "LeftButton" or not feed:IsVisible() or not canFeed() then return end
+    if GameTooltip:IsOwned(feed) then GameTooltip:Hide() end
     local tray = F.panel.foodPicker or createTray(feed)
     F.panel.foodPicker = tray
     if tray:IsShown() then tray:Hide() return end

@@ -54,8 +54,9 @@ function G.sources(rank)
         for _, loc in ipairs(locations(id,npc)) do rows[#rows+1] = loc end
     end
     if rank.skill.trainer and (rank.skill.key ~= "growl" or rank.number > 2) then
-        for id, npc in pairs(catalog.trainers) do
-            if not faction or npc.side == "both" or npc.side == faction then add(id,npc) end
+        for id in pairs(rank.offers or {}) do
+            local npc = catalog.trainers[id]
+            if npc and (npc.side == "both" or npc.side == faction) then add(id,npc) end
         end
     else
         for _, id in ipairs(rank.teachers or {}) do add(id,catalog.beasts[id]) end
@@ -79,32 +80,103 @@ function G.sources(rank)
     return rows
 end
 
+-- A catalog match is a fact about a beast. A destination additionally needs
+-- a useful rank, a readable hunter level and an accessible teacher.
+function G.destinations(rank, pet)
+    local rows = {}
+    if not pet or not rank then return rows end
+    local state = G.advice(rank, pet, pet == G.pet)
+    if state ~= "beast" and state ~= "trainer" then return rows end
+    local level = UnitLevel("player")
+    if issecretvalue(level) or not level or level <= 0 then return rows end
+    for _, row in ipairs(G.sources(rank)) do
+        if row.side or (row.min and row.min <= level) then rows[#rows+1] = row end
+    end
+    return rows
+end
+
+function G.canNavigate(rank, pet, source)
+    if not source then return false end
+    for _, row in ipairs(G.destinations(rank, pet)) do
+        if row == source then return true end
+    end
+    return false
+end
+
 local function sourceMatch(row,query)
     return row.name:lower():find(query,1,true) or row.zone:lower():find(query,1,true)
 end
 
-local searchPriority = {ready=1, practice=1, beast=2, trainer=2, starting=2, points=3, slots=3, ["return"]=3,
-    level=4, prereq=4, hunterLevel=4, unknown=5, browse=5, higher=6, trained=6, unconfirmed=7, family=8}
+function G.currentMap()
+    local map = C_Map and C_Map.GetBestMapForUnit and C_Map.GetBestMapForUnit("player")
+    if not issecretvalue(map) then return map end
+end
+
+function G.alsoTeaches(source, rank, pet)
+    local extra = {}
+    if not source or source.side or not pet then return extra end
+    for _, other in ipairs(G.discover(source.id, source.min, "Useful upgrades", pet)) do
+        if other.skill ~= rank.skill then extra[#extra+1] = other end
+    end
+    return extra
+end
+
+-- Index on demand, but evaluate the current pet and hunter on each visit.
+local zoneIndex
+function G.zoneTrips(pet, map, query)
+    local trips = {}
+    if not pet or not map then return trips end
+    if not zoneIndex then
+        zoneIndex = {}
+        for id,npc in pairs(catalog.beasts) do
+            for _,loc in ipairs(locations(id,npc)) do
+                if loc.map then
+                    local list = zoneIndex[loc.map] or {}
+                    list[#list+1] = loc
+                    zoneIndex[loc.map] = list
+                end
+            end
+        end
+    end
+    for _,loc in ipairs(zoneIndex[map] or {}) do
+        local upgrades = G.discover(loc.id, loc.min, "Useful upgrades", pet)
+        local names, selected = {}, nil
+        for _,r in ipairs(upgrades) do
+            local name = G.name(r.skill)
+            names[#names+1] = name .. " " .. r.number
+            if not selected and (name:lower():find(query,1,true) or r.skill.name:lower():find(query,1,true)) then
+                selected = r
+            end
+        end
+        if not selected and sourceMatch(loc,query) then selected = upgrades[1] end
+        if selected then
+            trips[#trips+1] = {skill=selected.skill,rank=selected,source=loc,upgrades=upgrades,
+                hint=table.concat(names, " + ")}
+        end
+    end
+    table.sort(trips, function(a,b)
+        if #a.upgrades ~= #b.upgrades then return #a.upgrades > #b.upgrades end
+        if a.source.name ~= b.source.name then return a.source.name < b.source.name end
+        return a.source.id < b.source.id
+    end)
+    return trips
+end
 
 function G.searchRank(skill, query, pet)
     if query=="" or G.name(skill):lower():find(query,1,true) or skill.name:lower():find(query,1,true) then
-        return G.best(skill,pet)
+        local rank, score, label = G.best(skill,pet)
+        if rank then return rank, score, label end
+        -- Keep the index browseable even when no recommendation qualifies.
+        local first = skill.ranks[1]
+        local _, hint = G.advice(first,pet,pet and pet == G.pet)
+        return first, 1200, hint
     end
-    local hunterLevel = UnitLevel and UnitLevel("player")
-    if issecretvalue(hunterLevel) then hunterLevel = nil end
     local best, score, label, match
-    for _,rank in ipairs(skill.ranks) do
-        for _,row in ipairs(G.sources(rank)) do
+    for _, rank in ipairs(skill.ranks) do
+        for _, row in ipairs(G.destinations(rank,pet)) do
             if sourceMatch(row,query) then
-                local state = G.advice(rank, pet, pet ~= nil and pet == G.pet)
-                local future = pet and pet.level and rank.level > pet.level
-                local value = (searchPriority[state] or 8) * 100 - rank.number
-                if not row.side and (not row.min or (hunterLevel and row.min > hunterLevel)) then
-                    value = value + 50
-                end
-                if future and state ~= "trained" and state ~= "practice" then value = 900 + rank.level end
-                if not score or value < score then
-                    best, score, match = rank, value, row
+                if not score or -rank.number < score then
+                    best, score, match = rank, -rank.number, row
                     label = row.name .. "  ·  Rank " .. rank.number
                 end
                 break
@@ -475,7 +547,7 @@ local function showPinTooltip(pin)
     if not pin.source or not GameTooltip or not GameTooltip.SetOwner then return end
     local s = pin.source
     local title = s.name or s.zone or "Location"
-    GameTooltip:SetOwner(pin, "ANCHOR_RIGHT")
+    GameTooltip:SetOwner(pin, "ANCHOR_NONE")
     GameTooltip:SetText(title)
     local detail = s.zone or ""
     if s.min then
@@ -494,7 +566,7 @@ local function showPinTooltip(pin)
         GameTooltip:AddLine(coordsLine, 0.85, 0.75, 0.52, true)
     end
     GameTooltip:AddLine("Right-click marker to clear", 0.58, 0.56, 0.50, true)
-    GameTooltip:Show()
+    F.showTooltip()
 end
 
 local function createPulseGroup(pulse)

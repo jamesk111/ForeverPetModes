@@ -200,15 +200,32 @@ local function listRow(list,i,w,h)
     return row
 end
 
-local function choose(skill,rank,source)
+local function reveal(list, index)
+    if not index then return end
+    local height = list.viewHeight or list:GetHeight()
+    local top = (index-1)*list.rowHeight
+    local offset = list:GetVerticalScroll() or 0
+    local target = math.max(0, math.min(top, math.max(offset, top+list.rowHeight-height)))
+    if offset ~= target then
+        list:SetVerticalScroll(target)
+        updateThumb(list, target, height)
+    end
+end
+
+local function choose(skill,rank,source,manual)
+    win.explicit = manual
+    win.justChosen = true
+    if win.zone and source then win.tripID = source.id end
     win.skill, win.rank, win.detail = skill, rank, true
     win.source, win.sourceRank = source,rank
+    win.revealSource = true
     win.sources:SetVerticalScroll(0)
     render()
 end
 
 local function selectedPet(w)
     if w.petChoice == "active" then return G.pet end
+    if w.petChoice == "tracked" then return G.trackedPet() or G.goalPet() end
     if type(w.petChoice) == "number" then
         if G.pet and G.pet.id == w.petChoice then return G.pet end
         return G.storage().pets[w.petChoice]
@@ -219,29 +236,13 @@ end
 local function attachTip(frame, title, body)
     frame:SetScript("OnEnter",function(self)
         if not GameTooltip or not GameTooltip.SetOwner then return end
-        GameTooltip:SetOwner(self,"ANCHOR_TOP")
+        GameTooltip:SetOwner(self,"ANCHOR_NONE")
         GameTooltip:SetText(type(title)=="function" and title(self) or title)
         local extra = type(body)=="function" and body(self) or body
         if extra and extra~="" then GameTooltip:AddLine(extra,1,1,1,true) end
-        GameTooltip:Show()
+        F.showTooltip(win)
     end)
     frame:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
-end
-
-local function formatCoins(copper)
-    if not copper or copper <= 0 then return nil end
-    if C_CurrencyInfo and C_CurrencyInfo.GetCoinTextureString then
-        return C_CurrencyInfo.GetCoinTextureString(copper)
-    end
-    if GetCoinTextureString then return GetCoinTextureString(copper) end
-    local g = math.floor(copper / 10000)
-    local s = math.floor((copper % 10000) / 100)
-    local c = copper % 100
-    local parts = {}
-    if g > 0 then parts[#parts + 1] = g .. "g" end
-    if s > 0 then parts[#parts + 1] = s .. "s" end
-    if c > 0 then parts[#parts + 1] = c .. "c" end
-    return table.concat(parts, " ")
 end
 
 local function paintHeaderPortrait(w, pet)
@@ -301,7 +302,7 @@ local function build()
         if not MenuUtil then return end
         MenuUtil.CreateContextMenu(self,function(_,root)
             root:CreateButton("Current pet",function() w.petChoice="active" render() end)
-            if G.getGoal() then root:CreateButton("Tracked pet",function() w.petChoice=nil render() end) end
+            if G.getGoal() then root:CreateButton("Tracked pet",function() w.petChoice="tracked" render() end) end
             local pets={}
             for id,p in pairs(G.storage().pets) do pets[#pets+1]={id=id,pet=p} end
             table.sort(pets,function(a,b)
@@ -348,6 +349,7 @@ local function build()
     w.clearSearch:SetScript("OnEnter",function(self) self.label:SetTextColor(unpack(ivory)) end)
     w.clearSearch:SetScript("OnLeave",function(self) self.label:SetTextColor(unpack(dim)) end)
     w.clearSearch:SetScript("OnClick",function()
+        w.justChosen = w.skill ~= nil
         w.search:SetText("")
         w.list:SetVerticalScroll(0)
         render()
@@ -357,7 +359,7 @@ local function build()
     w.search:SetScript("OnEnterPressed",function(self)
         self:ClearFocus()
         for _,row in ipairs(w.list.rows) do
-            if row:IsShown() and row.item.skill==w.skill then row.choose() return end
+            if row:IsShown() and row.bar:IsShown() then row.choose() return end
         end
     end)
     w.search:SetScript("OnTextChanged",function() w.list:SetVerticalScroll(0) render() end)
@@ -365,11 +367,13 @@ local function build()
         if key~="UP" and key~="DOWN" then return end
         local rows=w.list.rows
         for i,row in ipairs(rows) do
-            if row:IsShown() and row.item.skill==w.skill then
+            if row:IsShown() and row.bar:IsShown() then
                 local nextRow=rows[key=="UP" and i-1 or i+1]
                 if nextRow and nextRow:IsShown() then
                     local item=nextRow.item
                     w.skill,w.rank,w.source,w.sourceRank=item.skill,item.rank,item.source,item.rank
+                    w.explicit = false
+                    w.tripID = w.zone and item.source.id
                     render()
                     local offset=(key=="UP" and i-2 or i)*43
                     local current=w.list:GetVerticalScroll() or 0
@@ -381,8 +385,15 @@ local function build()
             end
         end
     end)
-    w.mine = control(w.library,"My pet",function() w.all,w.autoAll=false,false w.list:SetVerticalScroll(0) render() end)
-    w.every = control(w.library,"All skills",function() w.all,w.autoAll=true,false w.list:SetVerticalScroll(0) render() end)
+    local function browse(all, zone)
+        w.all,w.autoAll,w.zone,w.tripID=all,false,zone,nil
+        w.list:SetVerticalScroll(0)
+        render()
+    end
+    w.mine = control(w.library,"My pet",function() browse(false,false) end)
+    w.every = control(w.library,"All skills",function() browse(true,false) end)
+    w.nearby = control(w.library,"In this zone",function() browse(false,true) end)
+    attachTip(w.nearby,"In this zone","Find local teachers with useful ranks for this pet. Select a beast to see its area and other skills.")
     w.list = scroller(w.library)
     w.empty = text(w.library,nil,dim)
     w.empty:SetText("No matching skills. Try another search or choose All skills.")
@@ -402,6 +413,8 @@ local function build()
     w.accent:SetPoint("TOPLEFT") w.accent:SetPoint("BOTTOMLEFT") w.accent:SetWidth(2)
     w.step = text(w.card,"GameFontHighlight",green)
     w.step:SetWordWrap(false)
+    w.blockers=text(w.card,nil,amber)
+    w.blockers:SetWordWrap(false)
     w.cost = text(w.card,nil,ivory)
     w.cost:SetWordWrap(false)
     w.effect = text(w.card,nil,dim)
@@ -410,10 +423,25 @@ local function build()
     w.families:SetWordWrap(false)
     w.where = text(pane,"GameFontNormal",gold)
     w.where:SetWordWrap(false)
+    w.sourceHint=CreateFrame("Button",nil,pane)
+    w.sourceHint:SetAllPoints(w.where)
+    w.sourceHint:SetMouseMotionEnabled(true)
+    w.sourceHint:SetScript("OnClick",function()
+        if not w.bonusRank or not w.source then return end
+        local nextRank=w.bonusRank
+        w.inspectingBonus=true
+        -- Keep the same teacher in view when comparing a second skill.
+        local source=w.source
+        if not w.zone and w.search:GetText()~="" then w.search:SetText("") end
+        choose(nextRank.skill,nextRank,source,true)
+    end)
+    attachTip(w.sourceHint,function() return w.source and w.source.name or "Training" end,function()
+        return w.where:GetText()..(w.bonusRank and "\nClick to inspect "..G.name(w.bonusRank.skill).." "..w.bonusRank.number.."." or "")
+    end)
     w.sources = scroller(pane)
     w.noSource = text(pane,nil,dim)
     local function showMap(waypoint)
-        if not w.source or InCombatLockdown() then return end
+        if InCombatLockdown() or not G.canNavigate(w.rank,selectedPet(w),w.source) then return end
         G.mapLocation(w.source,waypoint)
         if WorldMapFrame and WorldMapFrame:IsShown() then
             returnFromMap = not waypoint
@@ -425,23 +453,22 @@ local function build()
     w.track = control(pane,"Track rank",function()
         local pet = selectedPet(w)
         if not pet or not w.rank then return end
-        G.track(pet,w.rank)
+        G.track(pet,w.rank,w.source)
         w.petChoice=nil
+        w.explicit = G.getGoal() ~= nil
         render()
     end)
-    attachTip(w.map,"Show on map","Open the World Map showing this trainer's spot or beast's hunting area without changing your waypoint.")
-    attachTip(w.pin,"Set waypoint","Place a map pin at this teacher and close the guide.")
-    attachTip(w.track,"Track rank","Keep this pet and rank pinned through taming and stable swaps.")
     w.goal = control(w,"",function()
         local g = G.getGoal()
         if g then
-            w.petChoice=nil
+            w.petChoice,w.zone=nil,false
+            if G.trackedPet()~=G.goalPet() then w.petChoice="tracked" end
             w.search:SetText("")
             local skill=F.trainingCatalog.skills[g.key]
-            local pet=G.goalPet()
+            local pet=G.trackedPet()
             w.all=not pet or not G.compatible(skill,pet.family)
             w.autoAll=false
-            choose(skill,skill.ranks[g.rank])
+            choose(skill,skill.ranks[g.rank],nil,true)
         end
     end)
     w.goal.label:SetJustifyH("LEFT")
@@ -455,25 +482,55 @@ local function populateSkills(w,pet,width)
     w.placeholder:SetShown(query=="")
     w.clearSearch:SetShown(query~="")
     local rows = {}
-    for _,skill in ipairs(G.skills) do
-        if w.all or not pet or G.compatible(skill,pet.family) then
-            local rank,score,hint,source=G.searchRank(skill,query,pet)
-            if rank then rows[#rows+1]={skill=skill,rank=rank,score=score,hint=hint,source=source} end
+    local map = w.zone and G.currentMap()
+    if w.zone then
+        rows = G.zoneTrips(pet,map,query)
+        local hint = not pet and "Choose a pet to look for upgrades."
+            or not map and "Current zone unavailable."
+            or not pet.complete and "Summon this pet to check its skills."
+            or "No confirmed local upgrades for this pet."
+        w.empty:SetText(hint)
+    else
+        w.empty:SetText("No matching skills. Try another search or choose All skills.")
+        for _,skill in ipairs(G.skills) do
+            if w.all or not pet or G.compatible(skill,pet.family) then
+                local rank,score,hint,source=G.searchRank(skill,query,pet)
+                if rank then rows[#rows+1]={skill=skill,rank=rank,score=score,hint=hint,source=source} end
+            end
+        end
+        table.sort(rows,function(a,b)
+            if not w.all and a.score~=b.score then return a.score<b.score end
+            return G.name(a.skill)<G.name(b.skill)
+        end)
+    end
+    local key = pet and (pet.id or pet.sessionID or pet.name .. "/" .. (pet.family or ""))
+    local changed = key~=w.lastPet or query~=w.lastQuery or map~=w.lastMap
+    local chosen
+    for _,item in ipairs(rows) do
+        if (w.zone and item.source.id==w.tripID) or (not w.zone and item.skill==w.skill) then
+            chosen=item
+            break
         end
     end
-    table.sort(rows,function(a,b)
-        if not w.all and a.score~=b.score then return a.score<b.score end
-        return G.name(a.skill)<G.name(b.skill)
-    end)
-    local found=false
-    for _,row in ipairs(rows) do if w.skill==row.skill then found=true break end end
-    if not found or query~=w.lastQuery then
-        w.lastQuery=query
-        w.source=rows[1] and rows[1].source
-        w.sourceRank=rows[1] and rows[1].rank
-        w.skill=rows[1] and rows[1].skill
-        w.rank=rows[1] and rows[1].rank
+    local reset = not chosen or (changed and not w.justChosen)
+    if chosen and w.zone and w.explicit and w.rank then
+        -- Once the inspected bonus is learned, follow the remaining useful rank.
+        local useful = false
+        for _,r in ipairs(chosen.upgrades) do if r==w.rank then useful=true break end end
+        if not useful and w.inspectingBonus then reset=true end
     end
+    if reset then w.inspectingBonus=nil end
+    if reset or (not w.explicit and w.rank==w.autoRank and chosen.rank~=w.rank) then
+        local item = query~=w.lastQuery and rows[1] or chosen or rows[1]
+        w.skill,w.rank = item and item.skill,item and item.rank
+        w.source,w.sourceRank = item and item.source,w.rank
+        w.tripID = w.zone and w.source and w.source.id
+        w.explicit = false
+        w.sources:SetVerticalScroll(0)
+    end
+    w.lastPet,w.lastQuery,w.lastMap,w.justChosen = key,query,map,nil
+    w.autoRank = not w.explicit and (reset or chosen.rank==w.rank) and w.rank or nil
+    local selectedIndex
     w.empty:SetShown(#rows==0)
     for i,item in ipairs(rows) do
         local row=listRow(w.list,i,width,43)
@@ -483,74 +540,102 @@ local function populateSkills(w,pet,width)
             row.petRank=text(row,nil,gold)
             row.petRank:SetJustifyH("RIGHT")
         end
-        local rankOnPet=pet and pet.ranks[item.skill.key]
+        local rankOnPet=not w.zone and pet and pet.ranks[item.skill.key]
+        local state = G.advice(item.rank, pet, pet ~= nil and pet == G.pet)
+        local actionable = state == "ready" or state == "practice" or state == "beast" or state == "trainer"
         region(row.petRank,width-53,3,46,18)
-        row.petRank:SetText(rankOnPet and ("Rank "..rankOnPet) or "")
+        row.petRank:SetText(rankOnPet and (actionable and rankOnPet < item.rank.number and (rankOnPet.." → "..item.rank.number) or ("Rank "..rankOnPet)) or "")
         region(row.title,43,3,width-(rankOnPet and 99 or 50),18)
         region(row.note,43,22,width-50,15)
-        row.title:SetText(G.name(item.skill))
-        local state = G.advice(item.rank, pet, pet ~= nil and pet == G.pet)
-        local future = pet and pet.level and item.rank.level > pet.level
-        local actionable = state == "ready" or state == "practice" or state == "beast" or state == "trainer"
-            or state == "starting" or state == "points" or state == "slots" or state == "hunterLevel"
-            or state == "prereq" or state == "return"
+        row.title:SetText(w.zone and item.source.name or G.name(item.skill))
         local note = item.hint
-        if actionable and not future and not note:lower():find("rank ", 1, true) then
+        if not w.zone and not rankOnPet and actionable and not note:lower():find("rank ", 1, true) then
             note = "Rank " .. item.rank.number .. " · " .. note
         end
         row.note:SetText(note)
-        local noteColor = (future and state ~= "practice" and state ~= "trained") and dim
-            or (state == "ready" or state == "practice") and green
-            or (state == "beast" or state == "trainer" or state == "starting") and gold
-            or (state == "points" or state == "slots" or state == "hunterLevel" or state == "prereq" or state == "return") and amber
+        local noteColor = (state == "ready" or state == "practice") and green
+            or (state == "beast" or state == "trainer") and gold
+            or (state == "points" or state == "blocked" or state == "hunterLevel") and amber
             or dim
         row.note:SetTextColor(unpack(noteColor))
-        local selected=item.skill==w.skill
+        local selected=(w.zone and w.tripID==item.source.id) or (not w.zone and item.skill==w.skill)
+        if selected then selectedIndex=i end
         row.fill:SetColorTexture(selected and 0.14 or 0.08,selected and 0.21 or 0.095,selected and 0.15 or 0.09,1)
         row.bar:SetShown(selected)
         if selected then row.bar:SetColorTexture(unpack(noteColor == dim and gold or noteColor)) end
         row.item=item
+        attachTip(row, row.title:GetText(), note)
         row.choose=function() choose(item.skill,item.rank,item.source) end
     end
     finishRows(w.list,#rows,43,width)
+    if changed or reset then reveal(w.list,selectedIndex) end
 end
 
-local function populateSources(w,rank,width,h,narrow,alreadyLearned)
-    local sources=G.sources(rank)
+local function sourceNote(source, hunterLevel)
+    local parts, blocked = {}, false
+    if not source.side then
+        local lo,hi=source.min,source.max
+        if not lo then
+            parts[1],blocked="Level unconfirmed",true
+        elseif hunterLevel and hunterLevel < lo then
+            parts[1],blocked="Needs Lv. "..lo,true
+        elseif hunterLevel and hi and hunterLevel<hi then
+            parts[1]=hunterLevel==lo and ("Lv. "..lo.." only") or ("Tame Lv. "..lo.."–"..hunterLevel)
+        else
+            parts[1]="Lv. "..lo..(hi and hi~=lo and "–"..hi or "")
+        end
+    end
+    parts[#parts+1]=source.zone
+    if source.class then parts[#parts+1]=source.class end
+    if source.instance then parts[#parts+1]="Instance" end
+    return table.concat(parts,"  ·  "),blocked
+end
+
+local function populateSources(w,rank,width,pet,narrow,alreadyLearned)
+    local sources=G.destinations(rank,pet)
     local old=w.sourceRank==rank and w.source or nil
+    local saved,missing=G.trackedSource(rank,pet)
     w.sourceRank=rank
-    w.source=old or sources[1]
-    local hunterLevel = UnitLevel and UnitLevel("player")
+    w.source=nil
+    for _,source in ipairs(sources) do
+        if source==old then w.source=source break end
+    end
+    if saved and not G.canNavigate(rank,pet,saved) then saved,missing=nil,true end
+    if not w.source and not missing then w.source=saved or sources[1] end
+    local hunterLevel = UnitLevel("player")
     if issecretvalue(hunterLevel) then hunterLevel = nil end
     local bodyWidth = width - 10
-    local singleLine = not narrow and bodyWidth >= 380
-    local rowH = singleLine and 26 or 34
+    local leftW = math.min(188,math.floor(bodyWidth*0.38))
+    local singleLine = not narrow and bodyWidth>=380
+    local selectedIndex
     for i,source in ipairs(sources) do
-        local row=listRow(w.sources,i,bodyWidth,rowH)
+        local row=listRow(w.sources,i,bodyWidth,26)
         local selected=w.source==source
+        if selected then selectedIndex=i end
         row.fill:SetColorTexture(selected and 0.18 or 0.08,selected and 0.18 or 0.095,selected and 0.13 or 0.09,1)
         row.bar:SetShown(selected)
         if selected then row.bar:SetColorTexture(unpack(alreadyLearned and dim or gold)) end
         row.icon:Hide()
-        row.title:SetText(source.name)
-        local level=source.min and ("Lv. "..source.min..(source.max and source.max~=source.min and "–"..source.max or "").."  ·  ") or ""
-        local tameNote = ""
-        local tooHigh = false
-        if not rank.skill.trainer then
-            if not source.min then
-                tameNote = "  ·  Level unconfirmed"
-                tooHigh = true
-            elseif hunterLevel and source.min > hunterLevel then
-                tameNote = "  ·  Too high (Lv. " .. source.min .. "+)"
-                tooHigh = true
-            elseif hunterLevel and source.max and source.max > hunterLevel then
-                tameNote = "  ·  Tameable Lv. " .. source.min .. (hunterLevel > source.min and ("–" .. hunterLevel) or "")
-            end
-        end
-        row.title:SetTextColor(unpack(tooHigh and dim or ivory))
-        row.note:SetText(level..source.zone..(source.class and "  ·  "..source.class or "")..(source.instance and "  ·  Instance" or "")..tameNote)
+        local note,blocked=sourceNote(source,hunterLevel)
+        local extra = G.alsoTeaches(source,rank,pet)
+        local names={}
+        for _,r in ipairs(extra) do names[#names+1]=G.name(r.skill).." "..r.number end
+        row.bonus = #names>0 and ("Also teaches "..table.concat(names,", ")) or nil
+        row.bonusRank = extra[1]
+        row.title:SetText((row.bonus and "|cff9ae2a1+|r " or "")..source.name)
+        row.title:SetTextColor(unpack(blocked and dim or ivory))
+        row.note:SetTextColor(unpack(blocked and amber or dim))
+        row.note:SetText(note)
+        attachTip(row,source.name,note..(row.bonus and ("\n"..row.bonus) or ""))
+        if singleLine and (row.title:GetUnboundedStringWidth()>leftW or
+            row.note:GetUnboundedStringWidth()>bodyWidth-leftW-18) then singleLine=false end
+        row.choose=function() w.source=source render() end
+    end
+    local rowH=singleLine and 26 or 34
+    for i=1,#sources do
+        local row=w.sources.rows[i]
+        region(row,0,(i-1)*rowH,bodyWidth,rowH-1)
         if singleLine then
-            local leftW = math.min(188, math.floor(bodyWidth * 0.38))
             region(row.title,8,4,leftW,18)
             region(row.note,leftW+12,4,bodyWidth-leftW-18,18)
             row.note:SetJustifyH("RIGHT")
@@ -559,32 +644,42 @@ local function populateSources(w,rank,width,h,narrow,alreadyLearned)
             region(row.note,8,17,bodyWidth-16,14)
             row.note:SetJustifyH("LEFT")
         end
-        row.choose=function() w.source=source render() end
     end
     finishRows(w.sources,#sources,rowH,bodyWidth)
+    if selectedIndex and (w.lastSource~=w.source or w.lastSourceIndex~=selectedIndex
+        or w.lastSourceHeight~=w.sources.viewHeight or w.lastRowHeight~=rowH or w.revealSource) then
+        reveal(w.sources,selectedIndex)
+    end
+    w.lastSource,w.lastSourceIndex,w.lastSourceHeight,w.lastRowHeight,w.revealSource =
+        w.source,selectedIndex,w.sources.viewHeight,rowH,nil
     w.noSource:SetShown(#sources==0)
-    w.noSource:SetText(rank.skill.key=="growl" and rank.number<=2 and "Check the Beast Training spell in your spellbook." or "No confirmed teacher for this rank.")
-    w.sources:SetAlpha(alreadyLearned and 0.68 or 1)
-    w.where:SetTextColor(unpack(alreadyLearned and dim or gold))
+    local state = G.advice(rank,pet,pet and pet==G.pet)
+    local reason = alreadyLearned and "Already learned by hunter."
+        or state == "directory" and "No matching trainer offer recorded this session."
+        or not rank.level and "Pet level requirement unavailable."
+        or not G.cost(rank,pet) and "Training point cost unavailable."
+        or state == "unconfirmed" and "No confirmed acquisition path."
+        or "No eligible destination for this pet."
+    w.noSource:SetText(reason)
     local loc=w.source
     local canMap = loc and loc.map and not InCombatLockdown()
     w.map:SetEnabled(not not canMap)
     w.pin:SetEnabled(not not (canMap and (loc.packed or loc.x) and C_Map and C_Map.SetUserWaypoint and UiMapPoint
         and (not C_Map.CanSetUserWaypointOnMap or C_Map.CanSetUserWaypointOnMap(loc.map))))
-    local headingPrefix = rank.skill.trainer and "Pet trainers" or "Teaching beasts"
-    if alreadyLearned then
-        w.map.label:SetText(loc and loc.map and not loc.x and not loc.packed and "Show zone" or "Show on map")
-        w.where:SetText(headingPrefix .. "  ·  Already learned by hunter")
-    elseif loc and loc.map and not loc.x and not loc.packed then
-        w.map.label:SetText("Show zone")
-        w.where:SetText(headingPrefix .. "  ·  Exact spawn unknown")
-    elseif loc and not loc.map and loc.instance then
-        w.map.label:SetText("Show on map")
-        w.where:SetText("Teaching beasts  ·  Inside instance (map unavailable)")
-    else
-        w.map.label:SetText("Show on map")
-        w.where:SetText(headingPrefix)
-    end
+    local zoneOnly=loc and loc.map and not loc.x and not loc.packed
+    w.map.label:SetText(zoneOnly and "Show zone" or "Show on map")
+    local heading=loc and loc.name or (rank.skill.trainer and "Pet trainers" or "Teaching beasts")
+    local bonus=selectedIndex and w.sources.rows[selectedIndex].bonus
+    w.bonusRank=selectedIndex and w.sources.rows[selectedIndex].bonusRank
+    if #sources==0 then heading="Training sources"
+    elseif missing and not loc then heading="Saved teacher unavailable. Choose another."
+    elseif bonus then heading="|cff9ae2a1"..bonus.."  ›|r  ·  "..heading
+    elseif zoneOnly then heading=heading.."  ·  Exact spawn unknown"
+    elseif loc and not loc.map then heading=heading.."  ·  Map unavailable" end
+    w.where:SetTextColor(unpack(alreadyLearned and dim or gold))
+    w.where:SetText(heading)
+    attachTip(w.map,w.map.label:GetText(),loc and ("View "..loc.name.." in "..loc.zone.." without changing your waypoint.") or heading)
+    attachTip(w.pin,"Set waypoint",loc and ("Replace your waypoint with "..loc.name.." in "..loc.zone..".") or heading)
 end
 
 local function detail(w,pet,width,height,narrow)
@@ -596,19 +691,26 @@ local function detail(w,pet,width,height,narrow)
     region(w.skillIcon,0,y,iconSize,iconSize)
     w.skillIcon:SetTexture(r.spell and C_Spell.GetSpellTexture(r.spell) or 134400)
     region(w.skillName,iconSize+10,y,width-iconSize-10,22)
-    w.skillName:SetText(G.name(skill))
-    region(w.skillMeta,iconSize+10,y+22,width-iconSize-10,15)
     local have=pet and pet.ranks[skill.key]
     local known=G.knowledge(r)
-    w.skillMeta:SetText((have and "Pet rank "..have or "Pet rank "..(pet and pet.complete and "—" or "unknown"))..
-        "   ·   "..(known==true and "Hunter knows rank "..r.number or known==false and "Hunter has yet to learn rank "..r.number or "Hunter knowledge unknown"))
+    local state,hint=G.advice(r,pet,pet and pet==G.pet)
+    local path=(state=="ready" or state=="beast" or state=="trainer") and have and have<r.number and (have.." → "..r.number) or ("Rank "..r.number)
+    w.skillName:SetText(G.name(skill).."   |cffe9bf76"..path.."|r")
+    region(w.skillMeta,iconSize+10,y+22,width-iconSize-10,15)
+    local status=known==true and "Hunter knows this rank" or known==false and "Hunter has not learned this rank" or "Hunter knowledge unknown"
+    if have and have>=r.number then status="Pet has rank "..have.."   ·   "..status end
+    w.skillMeta:SetText(status)
     y=y+(narrow and 40 or 48)
     local size=math.min(37,math.floor((width-(#skill.ranks-1)*3)/#skill.ranks))
     local rankHeight = narrow and 22 or 24
     for i,rank in ipairs(skill.ranks) do
         local b=w.ranks[i]
         if not b then
-            b=control(w.detailPane,"",function(self) choose(w.skill,self.rank) end)
+            b=control(w.detailPane,"",function(self) w.inspectingBonus=nil choose(w.skill,self.rank,nil,true) end)
+            b.check=b:CreateTexture(nil,"OVERLAY")
+            F.skinSymbol(b.check,"check")
+            b.check:SetPoint("BOTTOMLEFT",2,2)
+            b.check:SetSize(9,9)
             b.pip=rect(b,green,"ARTWORK")
             b.pip:SetPoint("BOTTOMLEFT",2,1)
             b.pip:SetPoint("BOTTOMRIGHT",-2,1)
@@ -619,10 +721,13 @@ local function detail(w,pet,width,height,narrow)
         region(b,(i-1)*(size+3),y,size,rankHeight)
         b.label:SetText(i) b.rank=rank
         active(b,rank==r)
+        b.check:SetShown(i==have)
         if rank == r then
-            b.pip:SetColorTexture(unpack(green))
+            b.label:SetTextColor(unpack(gold))
+            b.fill:SetColorTexture(0.23,0.18,0.10,1)
+            b.pip:SetColorTexture(unpack(gold))
             b.pip:Show()
-        elseif have and i <= have then
+        elseif have and i == have then
             b.fill:SetColorTexture(0.11,0.17,0.12,1)
             b.label:SetTextColor(0.62,0.86,0.62)
             b.pip:SetColorTexture(0.45,0.72,0.45,0.85)
@@ -631,14 +736,14 @@ local function detail(w,pet,width,height,narrow)
             b.label:SetTextColor(unpack(gold))
             b.pip:SetColorTexture(unpack(gold))
             b.pip:Show()
-        elseif pet and pet.level and rank.level > pet.level then
+        elseif rank.level and pet and pet.level and rank.level > pet.level then
             b.label:SetTextColor(0.52,0.53,0.49)
             b.pip:Hide()
         else
             b.label:SetTextColor(unpack(ivory))
             b.pip:Hide()
         end
-        attachTip(b,function() return "Rank "..i.."  ·  Pet Lv. "..rank.level end,function()
+        attachTip(b,function() return "Rank "..i..(rank.level and "  ·  Pet Lv. "..rank.level or "") end,function()
             local _,hint = G.advice(rank,pet,pet and pet==G.pet)
             return hint
         end)
@@ -646,43 +751,54 @@ local function detail(w,pet,width,height,narrow)
     end
     for i=#skill.ranks+1,#w.ranks do w.ranks[i]:Hide() end
     y=y+(narrow and 27 or 33)
-    local state,hint=G.advice(r,pet,pet and pet==G.pet)
     local accentColor = (state=="ready" or state=="practice") and green
-        or (state=="beast" or state=="trainer" or state=="starting") and gold
-        or (state=="trained" or state=="unknown" or state=="browse") and dim
-        or amber
+        or (state=="beast" or state=="trainer") and gold
+        or (state=="points" or state=="blocked" or state=="hunterLevel") and amber
+        or dim
     w.accent:SetColorTexture(unpack(accentColor))
     region(w.step,11,6,width-20,17)
+    if state=="ready" then hint="Teach "..G.name(skill).." "..r.number.." in Beast Training" end
     w.step:SetText(hint)
     w.step:SetTextColor(unpack(accentColor))
     region(w.cost,11,25,width-20,16)
-    local formattedPrice = known ~= true and formatCoins(r.price) or nil
-    local price = formattedPrice and ("   ·   "..formattedPrice) or ""
-    local cost=G.cost(r,pet)
-    local costText=cost.." TP"
-    if have and have<r.number then
-        costText=math.max(0,cost-G.cost(skill.ranks[have],pet)).." TP to upgrade"
+    local facts={}
+    if r.level then facts[#facts+1]="Pet Lv. "..r.level end
+    local cost=G.upgradeCost(r,pet)
+    if cost and (not pet or (pet.complete and G.compatible(skill,pet.family))) then
+        facts[#facts+1]=cost.." TP"..(have and " to upgrade" or "")
     end
-    w.cost:SetText("Rank "..r.number.."   ·   Pet Lv. "..r.level.."   ·   "..costText..price)
+    w.cost:SetText(table.concat(facts,"   ·   "))
+    local blockers=G.blockers(r,pet,state)
+    local warn=blockers~="" and (state=="points" or state=="level" or state=="learned")
+    region(w.blockers,11,43,width-20,16)
+    w.blockers:SetShown(warn)
+    w.blockers:SetText("To teach  ·  "..blockers)
     local effect=r.spell and C_Spell.GetSpellDescription and C_Spell.GetSpellDescription(r.spell)
     local family=#skill.families==0 and "All hunter pet families" or table.concat(skill.families,", ")
     local hasEffect = effect and effect ~= ""
     w.effect:SetText(hasEffect and effect or (skill.unconfirmed and "Family eligibility unconfirmed." or family))
     w.effect:SetWidth(width-21)
-    local measuredEffect = math.ceil((w.effect.GetStringHeight and w.effect:GetStringHeight()) or 14)
-    local effectHeight = math.max(15, math.min(38, measuredEffect))
-    region(w.effect,11,44,width-21,effectHeight)
-    local familyTop = 44 + effectHeight + (hasEffect and 4 or 0)
+    -- Keep the next step and blockers visible even on the smallest guide.
+    local measuredEffect=math.ceil(w.effect:GetStringHeight() or 14)
+    local effectY=warn and 62 or 44
+    local limit=math.min(110,height-y-124)
+    local effectHeight=math.max(0,math.min(36,measuredEffect+2,limit-effectY-7))
+    region(w.effect,11,effectY,width-21,math.max(1,effectHeight))
+    w.effect:SetShown(effectHeight>=14)
+    local familyTop=effectY+effectHeight+3
+    local showFamily=hasEffect and familyTop+19<=limit
     region(w.families,11,familyTop,width-21,14)
-    w.families:SetShown(hasEffect)
-    if hasEffect then w.families:SetText("Families: "..(skill.unconfirmed and "Unconfirmed" or family)) end
-    local cardHeight = math.max(72, math.min(104, hasEffect and (familyTop + 20) or (44 + effectHeight + 8)))
+    w.families:SetShown(showFamily)
+    if showFamily then w.families:SetText("Families: "..(skill.unconfirmed and "Unconfirmed" or family)) end
+    local cardHeight=math.max(effectY+3,math.min(limit,showFamily and familyTop+19 or effectY+effectHeight+7))
     region(w.card,0,y,width,cardHeight)
     w.card:SetScript("OnEnter",function(self)
-        GameTooltip:SetOwner(self,"ANCHOR_TOP") GameTooltip:SetText(G.name(skill))
+        GameTooltip:SetOwner(self,"ANCHOR_NONE") GameTooltip:SetText(G.name(skill))
+        GameTooltip:AddLine(hint,0.93,0.80,0.55,true)
+        if blockers~="" then GameTooltip:AddLine(blockers,1,0.72,0.46,true) end
         if hasEffect then GameTooltip:AddLine(effect,1,1,1,true) end
         GameTooltip:AddLine(skill.unconfirmed and "Family eligibility unconfirmed" or family,0.9,0.8,0.6,true)
-        GameTooltip:Show()
+        F.showTooltip(win)
     end)
     w.card:SetMouseMotionEnabled(true) w.card:SetScript("OnLeave",function() GameTooltip:Hide() end)
     y=y+cardHeight+(narrow and 7 or 9)
@@ -694,11 +810,14 @@ local function detail(w,pet,width,height,narrow)
     region(w.pin,108,height-26,100,25)
     region(w.track,width-109,height-26,109,25)
     local g=G.getGoal()
-    local tracked=g and g.key==skill.key and g.rank==r.number and pet and (g.pet and g.pet==pet.id or g.sessionID and g.sessionID==pet.sessionID)
-    w.track.label:SetText(tracked and "Stop tracking" or "Track rank")
-    w.track:SetEnabled(not not (tracked or (pet and (pet.id or pet.sessionID) and G.compatible(skill,pet.family))))
-    active(w.track,tracked)
-    populateSources(w,r,width,height,narrow,known==true)
+    local tracked=G.tracks(pet,r)
+    populateSources(w,r,width,pet,narrow,known==true)
+    local change=tracked and w.source and (g.sourceID~=w.source.id or g.sourceMap~=w.source.map)
+    w.track.label:SetText(change and "Use teacher" or tracked and "Stop tracking" or "Track rank")
+    attachTip(w.track,w.track.label:GetText(),change and "Remember this teacher without moving your waypoint."
+        or tracked and "Clear this goal and its saved destination." or "Keep this pet, lesson and teacher through stable swaps.")
+    w.track:SetEnabled(not not (tracked or G.canTrack(pet,r)))
+    active(w.track,tracked and not change)
 end
 
 render=function()
@@ -746,9 +865,14 @@ render=function()
     if not narrow and w.skill then region(w.paneRule,libWidth+23,77,1,paneHeight) end
     region(w.detailPane,detailX,77,detailWidth,paneHeight)
     region(w.search,0,0,libWidth,26)
-    region(w.mine,0,34,math.floor(libWidth/2)-2,25)
-    region(w.every,math.floor(libWidth/2)+2,34,math.floor(libWidth/2)-2,25)
-    active(w.mine,not w.all) active(w.every,w.all)
+    local tabW=math.floor((libWidth-8)/3)
+    region(w.mine,0,34,tabW,25)
+    region(w.every,tabW+4,34,tabW,25)
+    region(w.nearby,2*tabW+8,34,libWidth-2*tabW-8,25)
+    w.nearby.label:SetText(tabW<88 and "This zone" or "In this zone")
+    active(w.mine,not w.all and not w.zone)
+    active(w.every,w.all and not w.zone)
+    active(w.nearby,w.zone)
     region(w.list,0,68,libWidth-10,paneHeight-68)
     region(w.empty,8,80,libWidth-16,44)
     populateSkills(w,pet,libWidth-10)
@@ -776,6 +900,7 @@ function F.openTrainingGuide()
     elseif win.autoAll then
         win.all, win.autoAll = false, false
     end
+    win.revealSource = true
     win:Show()
     win:Raise()
     render()

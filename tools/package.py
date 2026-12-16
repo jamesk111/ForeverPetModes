@@ -26,7 +26,7 @@ def package(version, destination):
     commands = [entry.get("name") for entry in entries]
     if entries.tag != "Bindings" or not commands or len(set(commands)) != len(commands):
         raise ValueError("Expected unique keybindings in Bindings.xml")
-    art = [SOURCE / "Media" / name for name in ("Panel.tga", "Crest.tga", "Edge.tga", "Face.tga", "Symbols.tga", "Bears.tga", "Gear.tga", "Switch.tga")]
+    art = [SOURCE / "Media" / name for name in ("Panel.tga", "Crest.tga", "Edge.tga", "Face.tga", "Symbols.tga", "Bears.tga", "Mantle.tga", "Medallion.tga", "Readiness.tga", "Laurel.tga", "Gear.tga", "Switch.tga")]
     files = [toc, *(SOURCE / name for name in modules), bindings, SOURCE / "TRAINING-LICENSE.txt", *art, ROOT / "LICENSE"]
     def entry(file):
         relative = file.relative_to(SOURCE).as_posix() if file != ROOT / "LICENSE" else "LICENSE"

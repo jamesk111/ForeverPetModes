@@ -4,7 +4,8 @@ local G = {skills={}, bySpell={}, byBeast={}, known={}, checked={}}
 F.training = G
 
 local function plain(v)
-    if not issecretvalue(v) then return v end
+    if issecretvalue(v) then return nil end
+    return v
 end
 
 for key, skill in pairs(catalog.skills) do
@@ -88,7 +89,7 @@ local function observePet()
             local entry = plain(C_SpellBook.GetSpellBookItemInfo(slot, bank))
             local id = entry and plain(entry.spellID)
             if not entry or issecretvalue(entry.spellID) or issecretvalue(entry.itemType) or
-                (not id and Enum.SpellBookItemType and entry.itemType == Enum.SpellBookItemType.Spell) then pet.complete = false end
+                (not id and (not entry.itemType or (Enum.SpellBookItemType and entry.itemType == Enum.SpellBookItemType.Spell))) then pet.complete = false end
             local rank = id and G.bySpell[id]
             if rank then
                 local key = rank.skill.key
@@ -128,6 +129,13 @@ function G.refresh(petOnly)
         end
         db.lastPet = pet.id
     end
+    local previousLesson = G.lessonText
+    G.hasLesson, G.lessonText = G.lessonReady(G.pet)
+    if F.panel then
+        local badge = F.panel.moodIcon
+        badge.book:SetShown(G.hasLesson)
+        if previousLesson ~= G.lessonText and badge.details:IsShown() then F.showPetCard(badge) end
+    end
     if F.refreshTrainingGuide then F.refreshTrainingGuide() end
 end
 
@@ -136,9 +144,11 @@ function G.knowledge(rank)
     if rank.learn and G.checked[rank.learn] then return false end
 end
 
+-- The catalog only contains costs agreed by both references. The old Dash
+-- exemption has no per-family confirmation, so omit the disputed price.
 local paidDash = {Boar=true, Cat=true, Fox=true, Hyena=true, Tallstrider=true, Wolf=true}
 function G.cost(rank, pet)
-    if rank.skill.key == "dash" and pet and pet.family and not paidDash[pet.family] then return 0 end
+    if rank.skill.key == "dash" and not (pet and paidDash[pet.family]) then return nil end
     return rank.cost
 end
 
@@ -151,100 +161,181 @@ function G.lowestTeacherLevel(rank)
     return lowest
 end
 
+function G.upgradeCost(rank, pet)
+    local have = pet and pet.ranks[rank.skill.key] or 0
+    local cost = G.cost(rank, pet)
+    if not cost or have >= rank.number then return end
+    if have == 0 then return cost end
+    local previous = G.cost(rank.skill.ranks[have], pet)
+    if previous then return math.max(0, cost - previous) end
+end
+
+local function reviewed(rank, pet)
+    return rank.learn and rank.spell and rank.level and G.cost(rank, pet) ~= nil
+        and (rank.skill.trainer or (rank.teachers and #rank.teachers > 0))
+end
+
+-- A service belongs to the pet for which the open training window reported it.
+local function serviceFor(rank, pet)
+    local observed = G.servicePet
+    if pet ~= G.pet or not G.services or not observed or not observed.complete or not observed.alive then return end
+    if observed.sessionID then
+        if observed.sessionID ~= pet.sessionID then return end
+    elseif not observed.id or observed.id ~= pet.id then
+        return
+    end
+    if observed.id and observed.id ~= pet.id then return end
+    return G.services[rank.learn]
+end
+
+function G.blockers(rank, pet, displayed)
+    if not pet or not pet.complete or not G.compatible(rank.skill, pet.family)
+        or (pet.ranks[rank.skill.key] or 0) >= rank.number or not reviewed(rank, pet)
+        or serviceFor(rank, pet) == "available" then return "" end
+    local notes = {}
+    if displayed ~= "level" and pet.level and pet.level < rank.level then notes[#notes+1] = "Pet Lv. " .. rank.level end
+    local cost = G.upgradeCost(rank, pet)
+    if displayed ~= "points" and cost and cost > 0 and pet.points and pet.points < cost then
+        notes[#notes+1] = (cost - pet.points) .. " TP short"
+    end
+    if not rank.skill.passive and not pet.ranks[rank.skill.key] and pet.activeCount and pet.activeCount >= 4 then
+        notes[#notes+1] = pet.activeCount .. " active skills"
+    end
+    return table.concat(notes, "  ·  ")
+end
+
+local function referenceOnly()
+    return "unconfirmed", "Reference only"
+end
+
+local function knownUpgrade(rank, pet)
+    local skill = rank.skill
+    if skill.sequential or not pet.level then return end
+    for i = #skill.ranks, rank.number + 1, -1 do
+        local higher = skill.ranks[i]
+        if higher.level and pet.level >= higher.level and G.knowledge(higher) then return i end
+    end
+end
+
 function G.advice(rank, pet, live)
     local skill = rank.skill
-    if skill.unconfirmed then return "unconfirmed", "No confirmed training source" end
-    if not pet then return "browse", "Summon a pet to check training" end
+    if skill.unconfirmed then return referenceOnly() end
+    if not pet then return "browse", "No pet selected" end
     if not pet.family then return "unknown", "Pet family unknown" end
     if not G.compatible(skill, pet.family) then return "family", "Incompatible family" end
+    if not pet.complete then return "unknown", "Pet spellbook incomplete" end
     local have = pet.ranks[skill.key] or 0
+    local known = G.knowledge(rank)
     if have >= rank.number then
-        if have == rank.number and live and pet.alive and not skill.trainer and G.knowledge(rank) == false then
+        if have == rank.number and live and pet.alive and not skill.trainer
+            and known == false and reviewed(rank, pet) and not knownUpgrade(rank, pet) then
             return "practice", "Use this pet’s skill to learn rank " .. have
         end
         return "trained", "Pet knows rank " .. have
     end
-    if not pet.complete then return "unknown", "Pet spellbook incomplete" end
-    local known = G.knowledge(rank)
-    if known == nil then return "unknown", "Check Beast Training" end
-    if not known then
-        if not skill.sequential then
-            for i = #skill.ranks, rank.number + 1, -1 do
-                local higher = skill.ranks[i]
-                if pet.level and pet.level >= higher.level and G.knowledge(higher) then
-                    return "higher", "Hunter already knows rank " .. i
-                end
-            end
-        elseif rank.number > 1 and G.knowledge(skill.ranks[rank.number - 1]) == false then
-            return "prereq", "Requires " .. G.name(skill) .. " " .. (rank.number - 1) .. " first"
-        end
-        if skill.trainer then
-            if skill.key == "growl" and rank.number <= 2 then return "starting", "Check starting Beast Training ranks" end
-            return "trainer", "Learn from a pet trainer"
-        end
-        if rank.teachers and #rank.teachers > 0 then
-            local hunterLevel = plain(UnitLevel("player"))
-            local lowest = G.lowestTeacherLevel(rank)
-            if hunterLevel and hunterLevel > 0 and lowest and lowest > hunterLevel then
-                return "hunterLevel", "Needs hunter Lv. " .. lowest .. " to tame"
-            end
-            return "beast", "Learn from a beast"
-        end
-        return "unconfirmed", "No confirmed training source"
+    -- An exact current offer proves teachability, never a price or a travel route.
+    local service = live and serviceFor(rank, pet)
+    if service == "available" and pet.alive then return "ready", "Ready to teach in Beast Training" end
+    if not reviewed(rank, pet) then return referenceOnly() end
+    if not pet.alive and known ~= true then return "unknown", "No living pet observed" end
+    if service == "conflict" then return referenceOnly() end
+    if service == "unavailable" then return "blocked", "Unavailable in Beast Training" end
+    if known == false and skill.trainer then
+        if skill.key == "growl" and rank.number <= 2 then return referenceOnly() end
+        if #G.sources(rank) == 0 then return "directory", "Pet trainer skill" end
     end
-    if not live then return "return", "Return to " .. pet.name end
-    if not pet.alive then return "return", "Revive " .. pet.name end
-    if not pet.level or pet.level < rank.level then return "level", "Needs pet level " .. rank.level end
-    if skill.sequential and have < rank.number - 1 then return "prereq", "Teach rank " .. (have + 1) .. " first" end
-    local cost = G.cost(rank, pet) - (have > 0 and G.cost(skill.ranks[have], pet) or 0)
-    if cost > 0 and not pet.points then return "unknown", "Check training points" end
-    if cost > 0 and pet.points < cost then return "points", "Needs " .. (cost - pet.points) .. " more TP" end
-    if G.services and G.services[rank.learn] == "unavailable" then
-        return "slots", "Check requirements in Beast Training"
+    if not pet.level or pet.level <= 0 then return "unknown", "Pet level unknown" end
+    if pet.level < rank.level then return "level", "Pet level " .. rank.level end
+    if known == nil then return "unknown", "Hunter knowledge unknown" end
+    local cost = G.upgradeCost(rank, pet)
+    if cost and cost > 0 and pet.points and pet.points < cost then
+        return "points", "Needs " .. (cost - pet.points) .. " more TP"
     end
-    if have == 0 and not skill.passive and pet.activeCount >= 4 and
-        not (G.services and G.services[rank.learn] == "available") then return "slots", "Check active skill slots" end
-    return "ready", "Ready to teach in Beast Training"
+    if known then return "learned", "Hunter knows this rank" end
+    if not cost or (cost > 0 and not pet.points) then return "unknown", "Training points unavailable" end
+    if have == 0 and not skill.passive and (not pet.activeCount or pet.activeCount >= 4) then
+        return "unknown", pet.activeCount and (pet.activeCount .. " active skills") or "Active skills unknown"
+    end
+    if skill.trainer then return "trainer", "Trainer offer observed" end
+    local higher = knownUpgrade(rank, pet)
+    if higher then return "higher", "Hunter already knows rank " .. higher end
+    local hunterLevel, lowest = plain(UnitLevel("player")), G.lowestTeacherLevel(rank)
+    if not lowest then return referenceOnly() end
+    if not hunterLevel or hunterLevel <= 0 then return "unknown", "Hunter level unknown" end
+    if lowest > hunterLevel then return "hunterLevel", "Listed teachers start at Lv. " .. lowest end
+    return "beast", "Learn from a beast"
 end
 
-local priority = {higher=6, ready=1, practice=1, beast=2, trainer=2, starting=2, points=3, slots=3, ["return"]=3,
-    level=4, prereq=4, hunterLevel=4, unknown=5, browse=5, trained=6, unconfirmed=7, family=8}
+G.priority = {ready=1, practice=1, beast=2, trainer=2, learned=3, points=3, blocked=3,
+    level=4, hunterLevel=4, trained=5, higher=6}
+
 function G.best(skill, pet)
     local best, score, label
     for _, r in ipairs(skill.ranks) do
         local state, hint = G.advice(r, pet, pet ~= nil and pet == G.pet)
-        local future = pet and pet.level and r.level > pet.level
-        local value = priority[state] * 100 - r.number
-        if future and state ~= "trained" and state ~= "practice" then value = 900 + r.level end
-        if not score or value < score then
-            best, score, label = r, value, hint
-            if future and state ~= "practice" then label = "Pet level " .. r.level end
-        end
-    end
-    if pet and pet.level and best and G.advice(best,pet,pet==G.pet)=="trained" then
-        local have=pet.ranks[skill.key]
-        local nextRank=have and skill.ranks[have+1]
-        if nextRank and nextRank.level>pet.level then
-            return nextRank, score, "Next rank at pet level "..nextRank.level
-        elseif nextRank and G.advice(nextRank, pet, pet == G.pet) == "unconfirmed" then
-            return nextRank, priority.unconfirmed * 100 - nextRank.number, "No confirmed training source"
+        if G.priority[state] then
+            local value = G.priority[state] * 100 - r.number
+            if state == "level" then
+                value = 900 + r.level
+                if pet.ranks[skill.key] == r.number - 1 then
+                    value, hint = 450, "Next rank at pet level " .. r.level
+                end
+            end
+            if not score or value < score then
+                best, score, label = r, value, hint
+            end
         end
     end
     return best, score, label
+end
+
+function G.lessonReady(pet)
+    if not pet or pet ~= G.pet or not pet.complete or not pet.alive then return false end
+    for _,skill in ipairs(G.skills) do
+        for _,r in ipairs(skill.ranks) do
+            if G.known[r.learn] or pet.ranks[skill.key]==r.number or serviceFor(r,pet)=="available" then
+                local state = G.advice(r, pet, true)
+                if state=="ready" or state=="practice" then
+                    local verb = state == "ready" and "Teach " or "Practice "
+                    return true, verb .. G.name(skill) .. " " .. r.number
+                end
+            end
+        end
+    end
+    return false
 end
 
 function G.getGoal()
     return G.sessionGoal or G.storage().goal
 end
 
-function G.track(pet, rank)
+function G.tracks(pet, rank)
+    local goal = G.getGoal()
+    return goal and pet and goal.key == rank.skill.key and goal.rank == rank.number
+        and ((goal.pet and goal.pet == pet.id) or (goal.sessionID and goal.sessionID == pet.sessionID))
+end
+
+function G.canTrack(pet, rank)
+    if not pet or not (pet.id or pet.sessionID) then return false end
+    local state = G.advice(rank, pet, pet == G.pet)
+    return state == "beast" or state == "trainer" or state == "ready" or state == "learned"
+end
+
+function G.track(pet, rank, source)
+    if source and not G.canNavigate(rank, pet, source) then return end
     local db = G.storage()
-    local old = G.getGoal()
-    if old and old.key == rank.skill.key and old.rank == rank.number and (old.pet and old.pet == pet.id or old.sessionID and old.sessionID == pet.sessionID) then
+    if G.tracks(pet, rank) then
+        local old = G.getGoal()
+        if source and (source.id ~= old.sourceID or source.map ~= old.sourceMap) then
+            old.sourceID, old.sourceMap = source.id, source.map
+            return
+        end
         db.goal, G.sessionGoal = nil, nil
         return
     end
+    if not G.canTrack(pet, rank) then return end
     local goal = {key=rank.skill.key, rank=rank.number}
+    if source then goal.sourceID, goal.sourceMap = source.id, source.map end
     if pet.id then
         goal.pet, db.goal, G.sessionGoal = pet.id, goal, nil
     elseif pet.sessionID then
@@ -253,7 +344,7 @@ function G.track(pet, rank)
     end
 end
 
-function G.goalPet()
+function G.trackedPet()
     local db = G.storage()
     if G.sessionGoal then
         if G.pet and G.pet.sessionID == G.sessionGoal.sessionID then return G.pet end
@@ -263,45 +354,79 @@ function G.goalPet()
         if G.pet and G.pet.id == db.goal.pet then return G.pet end
         return db.pets[db.goal.pet]
     end
-    return G.pet or db.pets[db.lastPet]
+end
+
+function G.trackedSource(rank, pet)
+    local goal = G.getGoal()
+    if not goal or not goal.sourceID or not G.tracks(pet, rank) then return end
+    for _, source in ipairs(G.sources(rank)) do
+        if source.id == goal.sourceID and source.map == goal.sourceMap then return source end
+    end
+    return nil, true
+end
+
+local function goalState(goal, pet)
+    if not pet then return "unknown", "Waiting for the intended pet" end
+    local rank = catalog.skills[goal.key].ranks[goal.rank]
+    local state, hint = G.advice(rank, pet, pet == G.pet)
+    if (state == "beast" or state == "trainer") and goal.sourceID then
+        local source = G.trackedSource(rank, pet)
+        if not source or not G.canNavigate(rank, pet, source) then
+            return "unknown", "Paused · saved teacher unavailable"
+        end
+    end
+    return state, hint
+end
+
+-- Retain paused and completed goals as receipts without redirecting discovery.
+function G.goalPet()
+    local goal = G.getGoal()
+    if goal then
+        local intended = G.trackedPet()
+        local state = goalState(goal, intended)
+        if state == "beast" or state == "trainer" or state == "ready" or state == "learned" then return intended end
+    end
+    return G.pet
 end
 
 function G.goalText()
     local goal = G.getGoal()
     if not goal then return end
-    local rank = catalog.skills[goal.key].ranks[goal.rank]
-    local pet = G.goalPet()
-    if not pet then return "Waiting for the intended pet" end
-    local state, hint = G.advice(rank, pet, pet == G.pet)
+    local pet = G.trackedPet()
+    local state, hint = goalState(goal, pet)
     if state == "trained" or state == "practice" then return "Complete · " .. pet.name .. " knows this rank" end
-    if (state == "beast" or state == "hunterLevel") and G.pet and G.pet ~= pet then
-        if (G.pet.ranks[goal.key] or 0) == goal.rank then
-            if not G.pet.alive then return "Revive " .. G.pet.name .. " to learn this rank" end
+    if state == "unconfirmed" then return "Paused · reference only" end
+    if state == "directory" then return "Paused · no current trainer offer" end
+    if state == "beast" and G.pet then
+        if not G.pet.complete then return "Current pet spellbook incomplete" end
+        if not G.pet.alive then return "Current pet is dead" end
+        if G.pet ~= pet and (G.pet.ranks[goal.key] or 0) == goal.rank then
             return "Use the teacher’s skill until your hunter learns it"
         end
-        if G.stableFull then return "Make room at the stable before this trip" end
+        if G.stableFull then return "Stable full at last visit" end
         return "Stable " .. G.pet.name .. " before taming a teacher"
     end
-    if state == "beast" and pet == G.pet and G.stableFull then return "Make room at the stable before this trip" end
-    if state == "beast" and pet == G.pet then return "Stable " .. pet.name .. " before taming a teacher" end
     return hint
 end
 
-function G.discover(npcID, level, mode)
-    local out = {}
-    if mode == "Off" then return out end
-    local pet = G.goalPet()
-    local goal = G.getGoal()
+function G.discover(npcID, level, mode, selected)
+    local out, beast = {}, catalog.beasts[npcID]
+    if mode == "Off" or not beast or not level or level < beast.min or level > beast.max then return out end
+    local pet = selected or G.goalPet()
     local hunterLevel = plain(UnitLevel("player"))
     for _, r in ipairs(G.byBeast[npcID] or {}) do
-        local tameable = level and hunterLevel and level > 0 and level <= hunterLevel
-        local trackedGoal = goal and goal.key == r.skill.key and goal.rank == r.number
-        local relevant = pet and pet.complete and G.compatible(r.skill, pet.family) and
-            G.knowledge(r) == false and (pet.ranks[r.skill.key] or 0) < r.number and tameable and
-            ((pet.level and pet.level >= r.level and G.advice(r, pet, pet == G.pet) == "beast") or trackedGoal)
-        if relevant or mode == "All teachable ranks" then out[#out + 1] = r end
+        if mode == "All teachable ranks" then
+            -- A factual catalog entry does not claim this pet needs the skill.
+            out[#out + 1] = r
+        elseif pet and hunterLevel and level <= hunterLevel and G.advice(r, pet, pet == G.pet) == "beast" then
+            out[#out + 1] = r
+        end
     end
     return out
+end
+
+local function creatureID(guid)
+    if type(guid) == "string" then return tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-")) end
 end
 
 function G.installTooltip()
@@ -313,8 +438,8 @@ function G.installTooltip()
         if not plain(unit) then return end
         local guid = plain(UnitGUID(unit))
         local controlled = UnitPlayerControlled(unit)
-        if type(guid) ~= "string" or issecretvalue(controlled) or controlled then return end
-        local id = tonumber(guid:match("^Creature%-%d+%-%d+%-%d+%-%d+%-(%d+)%-"))
+        if plain(controlled) ~= false then return end
+        local id = creatureID(guid)
         if not G.byBeast[id] then return end
         local beastLevel = plain(UnitLevel(unit))
         local hunterLevel = plain(UnitLevel("player"))
@@ -332,6 +457,9 @@ function G.installTooltip()
             elseif pet and pet.complete then
                 local have = pet.ranks[r.skill.key]
                 suffix = have and (" · " .. pet.name .. " has " .. have) or ""
+            end
+            if F.db.trainingHints == "Useful upgrades" and pet and pet ~= G.pet and not suffix:find(pet.name, 1, true) then
+                suffix = suffix .. " · For " .. pet.name
             end
             tip:AddLine("Teaches " .. G.name(r.skill) .. " " .. r.number .. suffix, 0.89, 0.80, 0.55, true)
         end
@@ -354,38 +482,55 @@ for _, text in ipairs({ERR_LEARN_ABILITY_S or false, ERR_LEARN_SPELL_S or false,
 end
 
 local function readTrainingWindow()
+    G.services, G.servicePet = nil, nil
     local count, link, info = serviceAPI("GetNumTrainerServices"), serviceAPI("GetTrainerServiceItemLink"),
         serviceAPI("GetTrainerServiceInfo")
-    if not count or not info then return end
+    if not count or not info or not link then return end
     local db = G.storage()
-    local npcFamily = UnitCreatureFamily and plain(UnitCreatureFamily("npc"))
-    local learningPet = plain(UnitExists("pet")) == true and (plain(UnitExists("npc")) ~= true or npcFamily ~= nil)
+    local npc = plain(UnitExists("npc"))
+    local petWindow = npc == false or (npc == true and UnitIsUnit and plain(UnitIsUnit("npc", "pet")) == true)
+    local pet = petWindow and observePet()
+    local guid = npc == true and UnitGUID and plain(UnitGUID("npc"))
+    local trainerID = creatureID(guid)
+    if not pet and not catalog.trainers[trainerID] then return end
     local observed = {}
     for i = 1,plain(count()) or 0 do
         local name, sub, state = info(i)
         if type(plain(name)) == "table" then
             local t = plain(name)
-            state = plain(t.serviceType or t.category)
+            state = plain(t.serviceType) or plain(t.category)
         else
             sub, state = plain(sub), plain(state)
             if not state and (sub == "available" or sub == "unavailable" or sub == "used" or sub == "header") then
                 state = sub
             end
         end
-        local ref = state ~= "header" and link and plain(link(i))
+        local valid = state == "available" or state == "unavailable" or state == "used"
+        local ref = valid and plain(link(i))
         local id = type(ref) == "string" and tonumber(ref:match("spell:(%d+)"))
-        if not id and state ~= "header" and C_TooltipInfo and C_TooltipInfo.GetTrainerService then
-            local ok, t = pcall(C_TooltipInfo.GetTrainerService,i)
-            if ok and type(plain(t)) == "table" then id = plain(t.id) end
-        end
         local r = G.bySpell[id] or G.byLearn[id]
-        if r and r.learn and (learningPet or state == "used") then
-            db.learned[r.learn] = true
-            G.checked[r.learn] = true
-            if learningPet then observed[r.learn] = state end
+        if r and r.learn and (pet or r.skill.trainer) then
+            local prior = observed[r.learn]
+            observed[r.learn] = prior and prior ~= state and "conflict" or state
         end
     end
-    G.services = observed
+    if pet then
+        G.services, G.servicePet = observed, pet
+        for learn, state in pairs(observed) do
+            if state ~= "conflict" then db.learned[learn], G.checked[learn] = true, true end
+        end
+    else
+        -- Keep trainer offers session-local and withdraw outdated destinations.
+        for learn, r in pairs(G.byLearn) do
+            local state = observed[learn]
+            if state == "used" then db.learned[learn], G.checked[learn] = true, true end
+            if state == "available" or (r.offers and r.offers[trainerID]) then
+                r.offers = r.offers or {}
+                r.offers[trainerID] = state == "available" or nil
+                r.sourceCache = nil
+            end
+        end
+    end
 end
 
 function G.start()
@@ -397,7 +542,7 @@ function G.start()
     end
     for _, name in ipairs({"PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_REGEN_ENABLED","UNIT_PET","UNIT_LEVEL",
         "PET_UI_UPDATE","PET_STABLE_SHOW","PET_STABLE_UPDATE","SPELLS_CHANGED","TRAINER_SHOW","TRAINER_UPDATE","TRAINER_CLOSED",
-        "CHAT_MSG_SYSTEM","UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED"}) do frame:RegisterEvent(name) end
+        "CHAT_MSG_SYSTEM","UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","ZONE_CHANGED_NEW_AREA"}) do frame:RegisterEvent(name) end
     local queued, knowledge
     -- Some client builds report new ranks only through SPELLS_CHANGED or system messages.
     for _, optional in ipairs({"LEARNED_SPELL_IN_TAB", "UNIT_PET_TRAINING_POINTS"}) do
@@ -415,7 +560,7 @@ function G.start()
                 G.known, G.checked[rank.learn] = db.learned, true
             end
         elseif event=="CHAT_MSG_SYSTEM" then
-            local text = plain(unit)
+            local text, learned = plain(unit), false
             if type(text) == "string" then
                 for _, pattern in ipairs(learnPatterns) do
                     local what = text:match(pattern)
@@ -426,16 +571,20 @@ function G.start()
                             local db = G.storage()
                             db.learned[rank.learn] = true
                             G.known, G.checked[rank.learn] = db.learned, true
+                            learned = true
                         end
                         break
                     end
                 end
             end
-            return
+            if not learned then return end
         end
         if event=="UNIT_PET" and unit~="player" or event=="UNIT_LEVEL" and unit~="pet" and unit~="player"
             or event=="UNIT_PET_TRAINING_POINTS" and unit and unit~="player" and unit~="pet" then return end
-        if event=="TRAINER_CLOSED" or event=="UNIT_PET" then G.services=nil end
+        if event=="TRAINER_CLOSED" or event=="UNIT_PET" or event=="PLAYER_ENTERING_WORLD" or event=="PLAYER_REGEN_ENABLED"
+            or event=="UNIT_PET_TRAINING_POINTS" or event=="SPELLS_CHANGED" or InCombatLockdown() then
+            G.services, G.servicePet = nil, nil
+        end
         if InCombatLockdown() then return end
         if event=="PET_STABLE_SHOW" or event=="PET_STABLE_UPDATE" then
             local c=C_StableInfo

@@ -28,7 +28,8 @@ function F.refreshMinimapTooltip(state)
     local b = F.minimapButton
     if b and lastTooltip and lastTooltip:IsShown() and lastTooltip:IsOwned(b) then
         tooltip(lastTooltip, b:GetParent() == Minimap, state)
-        lastTooltip:Show()
+        if lastTooltip == GameTooltip and not iconLib then F.showTooltip()
+        else lastTooltip:Show() end
     end
 end
 
@@ -92,9 +93,9 @@ local function createStandalone()
     b:SetHighlightTexture("Interface\\Minimap\\UI-Minimap-ZoomButton-Highlight", "ADD")
 
     b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_LEFT")
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
         tooltip(GameTooltip, self:GetParent() == Minimap)
-        GameTooltip:Show()
+        F.showTooltip()
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     b:SetScript("OnMouseDown", function(self) self.wasDragged = false end)

@@ -1,7 +1,7 @@
 local _, F = ...
 local metrics = F.panelMetrics
 
-local function profileSummary(state)
+function F.profileSummary(state)
     local names = {}
     for _, profile in ipairs(F.db.profiles) do
         if F.matchesProfile(profile, state) then names[#names + 1] = profile.label end
@@ -11,7 +11,7 @@ local function profileSummary(state)
 end
 
 function F.addPetStatusLines(tip, state, rows)
-    tip:AddLine(profileSummary(state), 1, 1, 1, true)
+    tip:AddLine(F.profileSummary(state), 1, 1, 1, true)
     if F.db.showHappiness and state.happiness then
         local mood = state.happiness
         tip:AddLine("|A:" .. mood.atlas .. ":16:16|a Happiness: " .. mood.label, 1, 1, 1)
@@ -22,68 +22,9 @@ function F.addPetStatusLines(tip, state, rows)
     end
 end
 
-local function showPetDetails(icon)
-    local state, pet = icon.state, F.readPetDetails()
-    local tip = icon.details
-    tip:SetOwner(icon, "ANCHOR_NONE")
-    tip:ClearAllPoints()
-    local panel = icon:GetParent()
-    local center = panel:GetCenter()
-    local left = center and center * panel:GetEffectiveScale() > UIParent:GetWidth() * UIParent:GetEffectiveScale() / 2
-    if left then tip:SetPoint("TOPRIGHT", panel, "TOPLEFT", -6, 0)
-    else tip:SetPoint("TOPLEFT", panel, "TOPRIGHT", 6, 0) end
-    tip:SetText(pet.name or "Pet details", 1, 0.84, 0.51)
-    local identity = {}
-    if pet.level and pet.level > 0 then identity[#identity + 1] = "Level " .. pet.level end
-    if pet.family and pet.family ~= pet.name then identity[#identity + 1] = pet.family end
-    if #identity > 0 then tip:AddLine(table.concat(identity, "  ·  "), 0.85, 0.8, 0.68) end
-    if not state.reason then tip:AddLine(profileSummary(state), 0.94, 0.91, 0.82, true) end
-    local function stat(label, value, r, g, b)
-        tip:AddDoubleLine(label, value, 0.76, 0.73, 0.66, r or 0.95, g or 0.93, b or 0.87)
-    end
-    if pet.name or pet.level or pet.family then tip:AddLine(" ") end
-    if pet.health and pet.maxHealth and pet.maxHealth > 0 then
-        stat("Health", pet.health .. " / " .. pet.maxHealth, 0.61, 0.89, 0.67)
-    end
-    if pet.power and pet.maxPower and pet.maxPower > 0 then
-        stat(pet.resource, pet.power .. " / " .. pet.maxPower)
-    end
-    if icon.xp:IsShown() then
-        local formatNumber = BreakUpLargeNumbers or tostring
-        stat("Experience", formatNumber(icon.currentXP) .. " / " .. formatNumber(icon.nextXP), 0.83, 0.72, 1)
-    end
-    if state.happiness then
-        stat("Happiness", "|A:" .. state.happiness.atlas .. ":14:14|a " .. state.happiness.label)
-    end
-    if pet.loyalty then stat("Loyalty", pet.loyalty) end
-    if state.reason then tip:AddLine(state.reason, 1, 0.82, 0.4)
-    else
-        local abilities = F.abilityRows(state, F.db.profiles, F.db.pinnedAbilities)
-        if #abilities > 0 then
-            tip:AddLine(" ")
-            tip:AddLine("Autocast", 0.96, 0.79, 0.49)
-            for _, row in ipairs(abilities) do
-                if not row.spell then stat(row.name, "Unavailable", 0.73, 0.73, 0.73)
-                elseif row.spell.on then stat(row.name, "ON", 0.61, 0.89, 0.67)
-                else stat(row.name, "OFF", 1, 0.78, 0.54) end
-            end
-        end
-    end
-    if pet.diet then
-        tip:AddLine(" ")
-        tip:AddLine("Diet", 0.96, 0.79, 0.49)
-        tip:AddLine(pet.diet, 0.84, 0.82, 0.76, true)
-    end
-    if select(2, UnitClass("player")) == "HUNTER" then
-        tip:AddLine(" ")
-        tip:AddLine(InCombatLockdown() and "Pet training available after combat." or "Click for pet training", 0.91, 0.78, 0.53)
-    end
-    tip:Show()
-end
-
 local function showAbility(chip)
     local row = chip.ability
-    GameTooltip:SetOwner(chip, "ANCHOR_TOP")
+    GameTooltip:SetOwner(chip, "ANCHOR_NONE")
     GameTooltip:SetText(row.name)
     local value = "Unavailable on this pet bar"
     if row.spell then value = "Autocast " .. (row.spell.on and "ON" or "OFF") end
@@ -94,14 +35,17 @@ local function showAbility(chip)
     for _, profile in ipairs(F.db.profiles) do
         local rules = row.rules[profile]
         local target = "Leave alone"
-        if rules then target = rules[1].on and "Turn on" or "Turn off" end
+        if rules then
+            target = rules[1].on and "Turn on" or "Turn off"
+            if rules[1].optional then target = target .. " if present" end
+        end
         for _, rule in ipairs(rules or {}) do
             if rule.on ~= rules[1].on then target = "Conflicting rules" end
         end
         local active = chip.matches[profile] and " (active)" or ""
         GameTooltip:AddLine(profile.label .. active .. ": " .. target, 0.92, 0.86, 0.71)
     end
-    GameTooltip:Show()
+    F.showTooltip(F.panel)
 end
 
 local function makeChip(footer)
@@ -248,6 +192,23 @@ end
 
 function F.sizePetBadge(badge, width)
     local textWidth = width - metrics.moodSize - metrics.gap
+    badge.petLevel:ClearAllPoints()
+    badge.xp:ClearAllPoints()
+    badge.xp.slim = badge.packed
+    if badge.packed then
+        badge:SetSize(width, metrics.moodSize)
+        badge.petName:SetWidth(textWidth - 24)
+        badge.petLevel:SetPoint("TOPRIGHT", 0, 0)
+        badge.petLevel:SetWidth(24)
+        badge.petLevel:SetJustifyH("RIGHT")
+        badge.xp:SetPoint("BOTTOMRIGHT", 0, 0)
+        badge.xp:SetSize(textWidth, 3)
+        badge.health:SetSize(textWidth, F.db.showPetNumbers and 13 or 7)
+        return
+    end
+    badge.petLevel:SetJustifyH("LEFT")
+    badge.petLevel:SetPoint("TOPLEFT", metrics.moodSize + metrics.gap, -metrics.moodSize / 2)
+    badge.xp:SetPoint("LEFT", badge.petLevel, "RIGHT", metrics.gap, 0)
     local numbers = F.db.showPetNumbers
     local identityWidth = math.min(84, math.floor(textWidth * 0.45))
     if numbers then identityWidth = math.min(identityWidth, textWidth - metrics.gap - metrics.meterNumberWidth) end
@@ -291,8 +252,8 @@ end
 local function paintNumbers(bar, current, maximum)
     local available = F.db.showPetNumbers and (issecretvalue(current) or type(current) == "number")
         and (issecretvalue(maximum) or (type(maximum) == "number" and maximum > 0))
-    bar.caption:SetShown(available)
-    bar.amount:SetShown(available)
+    bar.caption:SetShown(available and not bar.slim)
+    bar.amount:SetShown(available and not bar.slim)
     if available then
         if not issecretvalue(current) and not issecretvalue(maximum) and maximum >= 100000 then
             bar.amount:SetText(string.format("%.1fk / %.1fk", current / 1000, maximum / 1000))
@@ -314,16 +275,7 @@ function F.createIndicators(panel)
     panel.status:SetPoint("TOPLEFT", 0, 0)
     local icon = CreateFrame("Button", nil, panel)
     icon:RegisterForClicks("LeftButtonUp")
-    local details = CreateFrame("GameTooltip", "ForeverPetModesPetTooltip", UIParent, "GameTooltipTemplate")
-    details:SetFrameStrata("TOOLTIP")
-    details:SetClampedToScreen(true)
-    details:EnableMouse(false)
-    details:SetMinimumWidth(216)
-    local background = details:CreateTexture(nil, "BACKGROUND")
-    background:SetPoint("TOPLEFT", 3, -3)
-    background:SetPoint("BOTTOMRIGHT", -3, 3)
-    background:SetColorTexture(0.055, 0.055, 0.052, 1)
-    details:Hide()
+    local details = F.createPetCard()
     icon.details = details
     icon:SetScript("OnClick", function()
         details:Hide()
@@ -332,6 +284,11 @@ function F.createIndicators(panel)
     icon:SetMouseMotionEnabled(true)
     icon.portrait = icon:CreateTexture(nil, "ARTWORK")
     icon.portrait:SetPoint("LEFT")
+    icon.book=icon:CreateTexture(nil,"OVERLAY",nil,2)
+    icon.book:SetTexture("Interface\\Icons\\INV_Misc_Book_09")
+    icon.book:SetSize(12,12)
+    icon.book:SetPoint("TOPLEFT",icon.portrait,"TOPLEFT",-1,1)
+    icon.book:Hide()
     icon.portrait:SetSize(metrics.moodSize, metrics.moodSize)
     icon.hover = icon:CreateTexture(nil, "HIGHLIGHT")
     icon.hover:SetAllPoints(icon.portrait)
@@ -354,13 +311,49 @@ function F.createIndicators(panel)
     icon.xp:SetPoint("LEFT", icon.petLevel, "RIGHT", metrics.gap, 0)
     styleMeter(icon.xp, "XP", 0.71, 0.44, 0.94)
     icon.xp:Hide()
-    icon:SetScript("OnEnter", showPetDetails)
+    icon:SetScript("OnEnter", function(self) F.showPetCard(self) end)
     local function hideTooltip()
         details:Hide()
     end
     icon:SetScript("OnLeave", hideTooltip)
     icon:SetScript("OnHide", hideTooltip)
     panel.moodIcon = icon
+end
+
+function F.paintVitals(icon, vitalsOnly)
+    if not F.db.showHappiness then return end
+    local exists = UnitExists("pet")
+    local xp, needed
+    if not issecretvalue(exists) and exists and GetPetExperience then xp, needed = GetPetExperience() end
+    local hasXP = not issecretvalue(xp) and not issecretvalue(needed) and type(xp) == "number"
+        and type(needed) == "number" and needed > 0
+    icon.xp:SetShown(hasXP)
+    if hasXP then
+        icon.currentXP, icon.nextXP = xp, needed
+        icon.xp:SetMinMaxValues(0, needed)
+        icon.xp:SetValue(xp)
+        paintNumbers(icon.xp, xp, needed)
+    end
+    if icon.health then
+        icon.health:ClearAllPoints()
+        if icon.packed then
+            icon.health:SetPoint("TOPRIGHT", icon, "TOPRIGHT", 0, hasXP and -17 or -19)
+        else
+            icon.health:SetPoint("LEFT", icon.petName, "RIGHT", metrics.gap, hasXP and 0 or -math.floor(metrics.moodSize / 4))
+            icon.health:SetHeight(F.db.showPetNumbers and 14 or 7)
+        end
+    end
+    if issecretvalue(exists) or exists then
+        icon.health:SetMinMaxValues(0, 1)
+        icon.health:SetValue(UnitHealthPercent("pet", false))
+        local current, maximum
+        if F.db.showPetNumbers then current, maximum = UnitHealth("pet"), UnitHealthMax("pet") end
+        paintNumbers(icon.health, current, maximum)
+        icon.health:Show()
+    else
+        icon.health:Hide()
+    end
+    if icon.details:IsShown() then F.showPetCard(icon, vitalsOnly) end
 end
 
 function F.paintIndicators(panel, state, matches)
@@ -370,16 +363,18 @@ function F.paintIndicators(panel, state, matches)
     if mood and icon.mood ~= mood then icon.texture:SetAtlas(mood.atlas) end
     icon.mood = mood
     icon.state = state
+    icon.book:SetShown(F.training.hasLesson == true and not InCombatLockdown() and not state.reason)
     if icon.hover then
         icon.hover:SetAlpha((select(2, UnitClass("player")) == "HUNTER" and not InCombatLockdown()) and 1 or 0)
     end
     icon.texture:SetShown(mood ~= nil)
     local showDetails = F.db.showHappiness
     icon:SetShown(showDetails)
+    if not showDetails then icon.details:Hide() end
     if showDetails then
         local name, level = F.readPetIdentity()
         icon.petName:SetText(name or "")
-        icon.petLevel:SetText(level and ("Lv. " .. level) or "")
+        icon.petLevel:SetText(level and ((icon.packed and "" or "Lv. ") .. level) or "")
         -- WoW can render restricted health directly in a StatusBar.
         -- Only the tooltip needs readable numbers for formatting.
         local exists = UnitExists("pet")
@@ -398,34 +393,8 @@ function F.paintIndicators(panel, state, matches)
             icon.hasPortrait, icon.portraitDirty = hasPortrait, false
         end
         icon.info:SetShown(not hasPortrait and mood == nil)
-        local xp, needed
-        if not issecretvalue(exists) and exists and GetPetExperience then xp, needed = GetPetExperience() end
-        local hasXP = not issecretvalue(xp) and not issecretvalue(needed) and type(xp) == "number"
-            and type(needed) == "number" and needed > 0
-        icon.xp:SetShown(hasXP)
-        if hasXP then
-            icon.currentXP, icon.nextXP = xp, needed
-            icon.xp:SetMinMaxValues(0, needed)
-            icon.xp:SetValue(xp)
-            paintNumbers(icon.xp, xp, needed)
-        end
-        if icon.health then
-            icon.health:ClearAllPoints()
-            icon.health:SetPoint("LEFT", icon.petName, "RIGHT", metrics.gap, hasXP and 0 or -math.floor(metrics.moodSize / 4))
-            icon.health:SetHeight(F.db.showPetNumbers and 14 or 7)
-        end
-        if issecretvalue(exists) or exists then
-            icon.health:SetMinMaxValues(0, 1)
-            icon.health:SetValue(UnitHealthPercent("pet", false))
-            local current, maximum
-            if F.db.showPetNumbers then current, maximum = UnitHealth("pet"), UnitHealthMax("pet") end
-            paintNumbers(icon.health, current, maximum)
-            icon.health:Show()
-        else
-            icon.health:Hide()
-        end
     end
-    if showDetails and icon.details:IsShown() then showPetDetails(icon) end
+    F.paintVitals(icon)
     F.layoutStatus(panel, state, matches)
 end
 
@@ -435,10 +404,24 @@ function F.layoutStatus(panel, state, matches)
     local hasStance = not state.reason and state.stance ~= nil
     if panel.compact and not InCombatLockdown() and (math.min(2, #rows) ~= panel.compactSkillBucket or hasStance ~= panel.compactHasStance) then
         F.layout(true)
+        local _,level = F.readPetIdentity()
+        local icon = panel.moodIcon
+        icon.petLevel:SetText(level and ((icon.packed and "" or "Lv. ") .. level) or "")
+        F.paintVitals(icon)
         return
     end
     local abilityHeight = layoutSkills(panel, rows, matches)
     if panel.compact then
+        -- Keep readable status current even while the click layout is locked.
+        local badge = panel.compactStance
+        local stance = hasStance and state.stance or nil
+        if badge.stance ~= stance or badge.iconKey == nil then
+            badge.stance = stance
+            badge.iconKey = stance and (_G["PET_" .. stance:upper() .. "_TEXTURE"] or 132110) or 134400
+            badge.icon:SetTexture(badge.iconKey)
+            badge.icon:SetDesaturated(not hasStance)
+            if GameTooltip:IsOwned(badge) then badge:GetScript("OnEnter")(badge) end
+        end
         panel.abilities:SetSize(panel.compactSkillsWidth, math.max(1, abilityHeight))
         local rowH = math.max(panel.compactRowHeight, abilityHeight)
         local inset = math.max(0, math.floor((rowH - abilityHeight) / 2))
@@ -447,8 +430,9 @@ function F.layoutStatus(panel, state, matches)
         panel.footer:SetHeight(rowH)
         if not InCombatLockdown() then
             panel.dragStrip:SetHeight(height)
-            panel.crest:ClearAllPoints()
-            panel.crest:SetPoint("CENTER", panel, "TOPLEFT", 18, -(metrics.padding + rowH / 2))
+            local diameter = math.min(panel.leftGutter - 2, height)
+            panel.crest:SetSize(diameter, diameter)
+            F.readiness.layout(panel, diameter)
             if F.recenterCompactProfiles then F.recenterCompactProfiles(rowH) end
             panel.viewToggle:ClearAllPoints()
             panel.viewToggle:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -metrics.padding, -(metrics.padding + math.floor((rowH - 26) / 2)))
@@ -473,11 +457,8 @@ function F.layoutStatus(panel, state, matches)
             if panel.compactStance then
                 panel.compactStance:SetShown(hasStance)
                 if hasStance then
-                    panel.compactStance.stance = state.stance
-                    local art = _G["PET_" .. state.stance:upper() .. "_TEXTURE"]
-                    panel.compactStance.icon:SetTexture(art or 132110)
                     panel.compactStance:ClearAllPoints()
-                    panel.compactStance:SetPoint("TOPLEFT", panel.compactStanceX, -(metrics.padding + math.floor((rowH - 18) / 2)))
+                    panel.compactStance:SetPoint("TOPLEFT", panel.compactStanceX, -(metrics.padding + math.floor((rowH - 24) / 2)))
                 end
             end
             if panel.measuredHeight ~= height then
@@ -513,7 +494,7 @@ function F.layoutStatus(panel, state, matches)
     panel.stanceControl:SetSize(panel.contentWidth, textHeight + 4)
     panel.footer:SetHeight(height)
     local totalHeight = panel.buttonHeight + height + metrics.gripSize
-    panel.bears:SetHeight(math.min(118, math.max(1, totalHeight - 10)))
+    F.layoutMantle(panel, totalHeight, height - contentHeight - 2 * inset)
     if not InCombatLockdown() and panel.measuredHeight ~= height then
         panel:SetHeight(totalHeight)
         panel.measuredHeight = height

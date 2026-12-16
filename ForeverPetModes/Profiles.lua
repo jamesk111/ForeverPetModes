@@ -9,7 +9,10 @@ function F.differences(profile, state)
     for _, rule in ipairs(profile.rules) do
         local spell = F.resolve(state, rule.id)
         if not spell then
-            missing[#missing + 1] = "Place an autocastable pet ability for spell ID " .. rule.id .. " on the pet bar."
+            if not rule.optional then
+                local name = F.abilityName(rule.id) or ("spell " .. rule.id)
+                missing[#missing + 1] = "Place " .. name .. " on the pet bar."
+            end
         elseif spell.on ~= rule.on then
             local setting = rule.on and "ON" or "OFF"
             missing[#missing + 1] = spell.name .. " is " .. (spell.on and "ON" or "OFF") .. " (needs " .. setting .. ")."
@@ -72,7 +75,22 @@ function F.matchesProfile(profile, state)
     return (not F.pending or F.pending == profile) and #F.differences(profile, state) == 0
 end
 
-function F.setAbility(profile, row, enabled)
+-- Rules on unrelated skills can both match. A contradictory required
+-- setting on the same skill or a different stance prevents a shared match.
+function F.profilesOverlap(a, b)
+    if a.stance ~= b.stance then return false end
+    local requested = {}
+    for _,rule in ipairs(a.rules) do
+        requested[F.abilityName(rule.id) or rule.id] = rule
+    end
+    for _,rule in ipairs(b.rules) do
+        local other = requested[F.abilityName(rule.id) or rule.id]
+        if other and rule.on ~= other.on and not (rule.optional and other.optional) then return false end
+    end
+    return true
+end
+
+function F.setAbility(profile, row, enabled, optional)
     local previous = row.rules[profile] or {}
     local id = previous[1] and previous[1].id or row.id
     for i = #profile.rules, 1, -1 do
@@ -80,13 +98,16 @@ function F.setAbility(profile, row, enabled)
             if profile.rules[i] == rule then table.remove(profile.rules, i) break end
         end
     end
-    if enabled ~= nil then profile.rules[#profile.rules + 1] = { id = id, on = enabled } end
+    if enabled ~= nil then
+        if optional == nil and previous[1] then optional = previous[1].optional end
+        profile.rules[#profile.rules + 1] = { id=id, on=enabled, optional=optional or nil }
+    end
 end
 
 function F.rulesText(rules)
     local parts = {}
     for _, rule in ipairs(rules) do
-        parts[#parts + 1] = rule.id .. "=" .. (rule.on and "on" or "off")
+        parts[#parts + 1] = rule.id .. "=" .. (rule.on and "on" or "off") .. (rule.optional and "?" or "")
     end
     return table.concat(parts, ", ")
 end
@@ -95,13 +116,13 @@ function F.parseRules(text)
     local rules, used = {}, {}
     if text:match("^%s*$") then return rules end
     for item in (text .. ","):gmatch("(.-),") do
-        local number, value = item:match("^%s*(%d+)%s*=%s*(%a+)%s*$")
+        local number, value, mark = item:match("^%s*(%d+)%s*=%s*(%a+)(%??)%s*$")
         local id = tonumber(number)
         if not id or id < 1 or id > 2147483647 or used[id] or (value ~= "on" and value ~= "off") then
             return nil, "Use unique spell IDs, for example 2649=on, 17253=off."
         end
         used[id] = true
-        rules[#rules + 1] = { id = id, on = value == "on" }
+        rules[#rules + 1] = { id = id, on = value == "on", optional=mark == "?" or nil }
     end
     return rules
 end

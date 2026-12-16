@@ -9,6 +9,8 @@ local methods = {}
 function CreateColor(r, g, b, a) return {r=r, g=g, b=b, a=a} end
 local uiScale, unitsPerPixel = 1, 1
 function methods:SetScale(scale) assert(not (combat and self.protected)) self.scale = scale end
+function methods:GetFrameLevel() return self.frameLevel or 1 end
+function methods:SetFrameLevel(level) self.frameLevel = level end
 function methods:GetEffectiveScale() return (self.scale or 1) * uiScale end
 PixelUtil = { GetNearestPixelSize=function(size, scale, minimum)
     return math.max(minimum, math.floor(size * scale / unitsPerPixel + 0.5)) * unitsPerPixel / scale
@@ -33,13 +35,21 @@ function CreateFrame(kind, name, parent, template)
     return w
 end
 function methods:CreateMaskTexture() return widget("MaskTexture", self) end
+function methods:AddMaskTexture(mask) self.mask = mask end
 function methods:SetPoint(...) self.lastPoint = {...} end
 function methods:SetSize(w, h)
     assert(not (combat and self.protected))
     self.layoutWidth, self.layoutHeight = w, h
 end
 function methods:HookScript(name, callback) self.scripts[name] = callback end
-function methods:CreateTexture() return widget("Texture", self) end
+function methods:CreateTexture(name, layer, template, sublevel)
+    local texture = widget("Texture", self)
+    texture.layer, texture.sublevel = layer, sublevel or 0
+    return texture
+end
+function methods:SetTexCoord(...) self.texCoords = {...} end
+function methods:SetTexture(path) self.texturePath = path end
+function methods:SetHitRectInsets(...) self.hitInsets = {...} end
 function methods:CreateLine() return widget("Line", self) end
 function methods:GetStatusBarTexture() return widget("Texture", self) end
 function methods:SetAtlas(atlas) self.atlas = atlas end
@@ -156,6 +166,9 @@ DEFAULT_CHAT_FRAME = { AddMessage=function(_, msg) chat[#chat+1] = msg end }
 UIParent, SlashCmdList, UISpecialFrames, NUM_PET_ACTION_SLOTS = {}, {}, {}, 10
 Enum = { ForbiddenAspect = { ScriptedInput = 1 }, StatusBarInterpolation={Immediate=0},
     StatusBarTimerDirection={RemainingTime=1} }
+function UIParent:GetWidth() return 1200 end
+function UIParent:GetHeight() return 800 end
+function UIParent:GetEffectiveScale() return uiScale end
 local nativeButton = { IsForbidden = function() return false end, IsObjectType = function() return true end,
     HasAccessConstraints = function() return false end, HasAnyForbiddenAspects = function() return false end }
 for slot = 1, 10 do _G["PetActionButton" .. slot] = nativeButton end
@@ -316,7 +329,7 @@ test("combat defers frame changes and emits manual fallback", function()
     soloButton.scripts.PreClick(soloButton)
     soloButton.scripts.PostClick(soloButton)
     assert(not F.panel.status:GetText():find("combat", 1, true) and #chat == 0)
-    assert(dungeonButton.warning.shown and dungeonButton.mark.shown)
+    assert(not dungeonButton.warning.shown and dungeonButton.mark.shown and dungeonButton.unavailable)
     assert(not F.applySettings(F.copy(F.db)))
     combat = false
     event("PLAYER_REGEN_ENABLED")
@@ -792,8 +805,6 @@ test("happiness follows the pet and omits unavailable or restricted values", fun
     HasPetUI = function() return true, hunterPet end
     local atlases = {"UI-PetMad", "UI-PetNeutral", "UI-PetHappiness"}
     local icon = F.panel.moodIcon
-    local lines = {}
-    function icon.details:AddDoubleLine(label, value) lines[#lines+1] = label .. " " .. value end
     for n, label in ipairs({"Unhappy", "Content", "Happy"}) do
         value = n
         event("UNIT_HAPPINESS", "pet")
@@ -801,11 +812,11 @@ test("happiness follows the pet and omits unavailable or restricted values", fun
         assert(icon.shown and icon.texture.atlas == atlases[n])
         assert(not F.panel.status:GetText():find(label, 1, true))
         icon.scripts.OnEnter(icon)
-        assert(icon.details:GetText() == "Ash" and table.concat(lines, " "):find(atlases[n] .. ":14:14|a " .. label, 1, true))
+        assert(icon.details.title:GetText() == "Ash" and icon.details.bond.mood:GetText():find(atlases[n] .. ":14:14|a " .. label, 1, true))
     end
     F.db.showHappiness = false
     F.refresh()
-    assert(not icon.shown)
+    assert(not icon.shown and not icon.details:IsShown())
     F.db.showHappiness = true
     value = secret
     assert(F.refresh().happiness == nil and icon.shown and icon.info.shown and not icon.texture.shown)
@@ -863,7 +874,7 @@ test("the pet badge leads the command column and the profile footer stays in pla
     d.showHappiness = true
     for _, vertical in ipairs({false, true}) do
         for _, icons in ipairs({false, true}) do
-            d.vertical, d.icons, d.showRecall = vertical, icons, false
+            d.vertical, d.commandIcons, d.showRecall = vertical, icons, false
             assert(F.applySettings(d))
             local footerY = F.panel.footer.lastPoint[3]
             d.showRecall = true
@@ -935,7 +946,7 @@ test("the header switches to the compact strip and restores the full panel", fun
     local p = F.panel
     local width, height = p.layoutWidth, p.layoutHeight
     local left = p.lastPoint[4] - width / 2
-    assert(p.settingsButton.shown and p.bears.shown and p.stanceControl.shown)
+    assert(p.settingsButton.shown and p.mantle.bear.shown and p.stanceControl.shown)
     assert(p.moodIcon.lastPoint[2] == p.commands[1].lastPoint[2])
     F.openSettings()
     p.viewToggle.scripts.OnClick()
@@ -943,7 +954,7 @@ test("the header switches to the compact strip and restores the full panel", fun
     assert(p.lastPoint[4] - p.layoutWidth / 2 == left)
     assert(p.moodIcon.shown and p.chips[1].shown and not p.chips[1].text.shown)
     assert(not p.commands[2].shown and not p.status.shown and not p.stanceControl.shown)
-    assert(not p.bears.shown and not p.settingsButton.shown and not p.resizeGrip.shown)
+    assert(not p.mantle.bear.shown and not p.settingsButton.shown and not p.resizeGrip.shown)
     assert(p.compactSkillsX >= p.moodIcon.lastPoint[2] + p.moodIcon.layoutWidth)
     assert(p.compactSkillsX + p.compactSkillsWidth < p.layoutWidth - p.viewToggle.layoutWidth)
     press("Save")
@@ -964,39 +975,200 @@ test("the compact paw gutter stays usable separately from the expand button", fu
         assert(F.applySettings(d))
         assert(p.dragStrip.shown == not locked and p.dragStrip.layoutWidth >= 20)
         assert(p.viewToggle.shown and p.viewToggle.lastPoint[1] == "TOPRIGHT" and not p.title.shown)
-        assert(p.crest.lastPoint[2] == p and p.crest.layoutWidth <= p.dragStrip.layoutWidth)
+        assert(p.crest.lastPoint[2] == p.bg and p.crest.layoutWidth <= p.dragStrip.layoutWidth)
+        assert(p.crest.layoutWidth == p.crest.layoutHeight and p.crest.layoutWidth > 19)
     end
 end)
-test("pet details include identity, vitals and unpinned autocasts and omit unreadable data", function()
+test("the compact gold rails start under the paw and leave the full drag and hawk anchors intact", function()
+    local p, original = F.panel, F.indicatorRows
+    F.indicatorRows = function() return {{name="Growl", rules={}}, {name="Claw", rules={}}} end
+    local d = F.loadSettings({width=95, petControlsCollapsed=true, showIdleHawks=true, opacity=0.75})
+    assert(F.applySettings(d))
+    local body, seal = p.compactBody, p.crest
+    assert(body.shown and p.bg.alpha == 0 and body.alpha == d.opacity and seal.alpha == d.opacity)
+    assert(body.lastPoint[2] == p.bg and body.lastPoint[4] == seal.lastPoint[4])
+    local inset = -body.lastPoint[5]
+    assert(inset > 0 and inset < F.panelMetrics.padding)
+    assert(seal.layoutHeight > p.layoutHeight - 2 * inset)
+    assert(p.dragStrip.layoutHeight == p.layoutHeight and p.dragStrip.layoutWidth == p.leftGutter)
+    assert(p.hawkTracker.badge.lastPoint[2] == p.bg)
+    F.togglePetControls()
+    assert(not body.shown and not seal.shown and p.bg.alpha == d.opacity)
+    d.petControlsCollapsed, d.opacity = true, 0
+    assert(F.applySettings(d))
+    assert(p.bg.alpha == 0 and body.alpha == 0 and seal.alpha == 0 and p.dragStrip.shown)
+    F.indicatorRows = original
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("custom pet card shows live identity, vitals, loyalty, diet and every autocast", function()
     local d = F.loadSettings({})
     d.indicatorMode = "Pinned abilities"
     assert(F.applySettings(d))
     local icon = F.panel.moodIcon
+    local card = icon.details
+    local oldFood, oldLoyalty = C_PetInfo.GetPetFoodTypes, C_PetInfo.GetPetLoyalty
     C_PetInfo.GetPetLoyalty = function() return "Faithful" end
     C_PetInfo.GetPetFoodTypes = function() return {"Meat", "Fish"} end
-    local lines = {}
-    function icon.details:AddLine(line) lines[#lines+1] = line end
-    function icon.details:AddDoubleLine(label, value) lines[#lines+1] = label .. " " .. value end
+    local previousTooltip = GameTooltip:GetText()
     icon.scripts.OnEnter(icon)
-    assert(icon.details:GetText() == "Ash" and icon.details.lastPoint[2] == F.panel)
-    local text = table.concat(lines, " ")
-    for _, value in ipairs({"Level 32", "Cat", "Health 334 / 500", "Focus 65 / 100", "Autocast", "Claw OFF", "Loyalty Faithful", "Diet Meat, Fish"}) do
-        assert(text:find(value, 1, true), value)
+    assert(card.kind == "Frame" and card:GetParent() == UIParent and card.lastPoint[2] == F.panel)
+    assert(card:IsShown() and card.title:GetText() == "Ash" and card.identity:GetText() == "Level 32  ·  Cat")
+    assert(card.summary:GetText():find(icon.state.stance, 1, true))
+    assert(-card.title.lastPoint[3] > card.crest.layoutHeight and card.meterTop > -card.summary.lastPoint[3] + 12)
+    assert(card.crest.layoutWidth == card.crest.layoutHeight and card.crest.lastPoint[1] == "TOP")
+    assert(card.crest.mask and card.crest.texCoords[2] < 0.5 and card.crest.texCoords[4] < 200 / 512)
+    local left, right = card.leftBranch, card.rightBranch
+    assert(left.lastPoint[2] + left.layoutWidth == right.lastPoint[2])
+    assert(right.lastPoint[2] + right.layoutWidth == card.layoutWidth - left.lastPoint[2])
+    assert(right.texCoords[1] == 1 and right.texCoords[2] == 0)
+    assert(card.health.amount:GetText() == "334 / 500" and card.health.bar.value == 334)
+    assert(card.power.name:GetText() == "Focus" and card.power.amount:GetText() == "65 / 100")
+    assert(card.bond.loyalty:GetText() == "Faithful" and card.diet:GetText() == "Meat, Fish")
+    assert(card.autocast:IsShown() and card.footer:IsShown())
+    local found
+    for _,row in ipairs(card.abilities) do
+        if row.shown and row.name:GetText()=="Claw" then found = row.value:GetText() end
     end
-    local getHealth = UnitHealth
-    UnitHealth = function() return secret end
-    lines = {}
+    assert(found == "OFF" and GameTooltip:GetText() == previousTooltip)
+    local getHealth, getPower = UnitHealth, UnitPower
+    UnitHealth, UnitPower = function() return secret end, function() return secret end
+    C_PetInfo.GetPetFoodTypes = function() return secret end
+    C_PetInfo.GetPetLoyalty = function() return secret end
     icon.scripts.OnEnter(icon)
-    assert(not table.concat(lines, " "):find("Health ", 1, true))
-    UnitHealth = getHealth
+    assert(card.health.shown and card.health.amount.nativeNumbers[1] == secret and not card.power.shown)
+    UnitHealth = function() return nil end
+    icon.scripts.OnEnter(icon)
+    assert(not card.health.shown)
+    assert(not card.bond.loyalty.shown and not card.diet.shown and not card.dietHeading.shown)
+    UnitHealth, UnitPower = getHealth, getPower
     exists = false
     F.refresh()
-    lines = {}
     icon.scripts.OnEnter(icon)
-    assert(icon.info.shown and lines[1] == "Summon a pet." and icon.details:GetText() == "Pet details")
+    assert(icon.info.shown and card.summary:GetText() == "Summon a pet." and card.title:GetText() == "Pet details")
+    assert(not card.autocast.shown and not card.bond.shown and not card.identity.shown)
+    for _,row in ipairs(card.abilities) do assert(not row.shown) end
     icon.scripts.OnLeave(icon)
-    assert(not icon.details:IsShown())
+    assert(not card:IsShown())
     exists = true
+    C_PetInfo.GetPetFoodTypes, C_PetInfo.GetPetLoyalty = oldFood, oldLoyalty
+end)
+test("hover card reuses its rows and refreshes vitals without rescanning skills or the portrait", function()
+    local icon = F.panel.moodIcon
+    local card = icon.details
+    local oldXP, oldPortrait, oldFood, oldOverlay = GetPetExperience, SetPortraitTexture, C_PetInfo.GetPetFoodTypes, F.training.lessonText
+    local oldHealth, oldMax, oldPercent = UnitHealth, UnitHealthMax, UnitHealthPercent
+    local xp, portraits, foodReads = 8128, 0, 0
+    SetPortraitTexture = function(tex, unit)
+        if tex == card.portrait then assert(unit == "pet") portraits = portraits + 1 end
+    end
+    GetPetExperience = function() return xp, 16775 end
+    C_PetInfo.GetPetFoodTypes = function() foodReads = foodReads + 1 return {"Meat","Fish"} end
+    for _, compact in ipairs({false,true}) do
+        local d = F.loadSettings({})
+        d.petControlsCollapsed, d.showPetNumbers = compact, false
+        assert(F.applySettings(d))
+        flush()
+        F.training.lessonText = "Practice Claw 4"
+        icon.scripts.OnEnter(icon)
+        assert(card.lesson.shown and card.lesson:GetText() == "Practice Claw 4")
+        assert(card.xp.shown and card.xp.bar.value == xp and card.xp.bar.maximum == 16775)
+        local beforePortrait, beforeFood, beforeFrames = portraits, foodReads, #frames
+        local row, beforeHeight = card.abilities[1], card.layoutHeight
+        xp = xp + 50
+        event("UNIT_PET_EXPERIENCE", "player")
+        event("UNIT_POWER_UPDATE", "pet")
+        flush()
+        assert(card.xp.bar.value == xp and card.abilities[1] == row and #frames == beforeFrames)
+        assert(portraits == beforePortrait and foodReads == beforeFood)
+        local originalMeasure = card.health.amount.GetUnboundedStringWidth
+        card.health.amount.GetUnboundedStringWidth = function() error("Measured protected text") end
+        UnitHealth, UnitHealthMax, UnitHealthPercent = function() return secret end, function() return secret end, function() return secret end
+        combat = true
+        event("PLAYER_REGEN_DISABLED")
+        flush()
+        assert(card.health.amount.nativeNumbers[2] == secret and card.health.bar.value == secret)
+        assert(not card.lesson.shown and card.hint:GetText():find("after combat"))
+        UnitHealth, UnitHealthMax, UnitHealthPercent = oldHealth, oldMax, oldPercent
+        card.health.amount.GetUnboundedStringWidth = originalMeasure
+        combat = false
+        local saved = xp
+        xp = secret
+        event("UNIT_PET_EXPERIENCE", "player")
+        flush()
+        assert(not card.xp.shown and card.layoutHeight < beforeHeight)
+        icon.scripts.OnHide(icon)
+        assert(not card.shown)
+        xp = saved
+    end
+    GetPetExperience, SetPortraitTexture, C_PetInfo.GetPetFoodTypes, F.training.lessonText = oldXP, oldPortrait, oldFood, oldOverlay
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("the pet card fits short and wrapped skill names, absent pins, and long diets without overlap", function()
+    local icon = F.panel.moodIcon
+    local card = icon.details
+    local originalSlots, originalDiet, originalLoyalty = slots, C_PetInfo.GetPetFoodTypes, C_PetInfo.GetPetLoyalty
+    local oldHeight = card.diet.GetStringHeight
+    card.diet.GetStringHeight = function() return 41 end
+    C_PetInfo.GetPetFoodTypes = function() return {"Meat", "Fish", secret, "Cheese", "Bread", "Fungus", "Fruit"} end
+    C_PetInfo.GetPetLoyalty = function() return "Best Friend" end
+    slots = {{"Growl",1,false,false,true,true,2649},{"Claw",2,false,false,true,false,16827},
+        {"Demoralizing Screech",3,false,false,true,true,42},{"PET_MODE_DEFENSIVE",nil,true,true}}
+    local d = F.loadSettings({})
+    d.pinnedAbilities = {[17253]=true}
+    assert(F.applySettings(d))
+    icon.scripts.OnEnter(icon)
+    local function top(row) return -row.lastPoint[3] end
+    local function bottom(row) return top(row) + row.layoutHeight end
+    assert(card.summary:GetText():find("Solo") and card.summary:GetText():find("Defensive"))
+    assert(card.bond.divider.shown and card.bond.loyalty:GetText() == "Best Friend")
+    local a, b, c, e = unpack(card.abilities)
+    assert(b.name:GetText()=="Bite" and b.value:GetText()=="Unavailable" and c.value:GetText()=="OFF")
+    assert(e.layoutWidth == card.autocast.layoutWidth and top(e) >= bottom(c))
+    assert(top(card.dietHeading) >= bottom(e))
+    assert(card.diet:GetText()=="Meat, Fish, Cheese, Bread, Fungus, Fruit")
+    assert(top(card.footer) >= top(card.diet) + 41 and bottom(card.footer) < card.layoutHeight)
+    d.pinnedAbilities = {}
+    slots[3] = nil
+    assert(F.applySettings(d))
+    assert(a.shown and b.shown and not c.shown and not e.shown)
+    assert(a.layoutWidth == b.layoutWidth and top(a)==top(b) and a.lastPoint[2]+a.layoutWidth<b.lastPoint[2])
+    assert(a.value:GetText()=="ON" and b.value:GetText()=="OFF")
+    playerClass = "WARLOCK"
+    icon.scripts.OnEnter(icon)
+    assert(not card.footer.shown)
+    playerClass = "HUNTER"
+    icon.scripts.OnLeave(icon)
+    slots, C_PetInfo.GetPetFoodTypes, C_PetInfo.GetPetLoyalty = originalSlots, originalDiet, originalLoyalty
+    card.diet.GetStringHeight = oldHeight
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("pet card chooses a free side and shrinks only on constrained screens", function()
+    local p = F.panel
+    local icon, card = p.moodIcon, p.moodIcon.details
+    local getW, getH, getScale = UIParent.GetWidth, UIParent.GetHeight, p.GetEffectiveScale
+    local getL, getR, getTop, getBottom = p.GetLeft, p.GetRight, p.GetTop, p.GetBottom
+    local w,h,x,y,scale = 1200,800,10,600,1
+    UIParent.GetWidth,UIParent.GetHeight = function() return w end,function() return h end
+    p.GetEffectiveScale = function() return scale end
+    p.GetLeft,p.GetRight = function() return x end,function() return x+440 end
+    p.GetTop,p.GetBottom = function() return y end,function() return y-140 end
+    local function check(point)
+        icon.scripts.OnEnter(icon)
+        assert(card.lastPoint[1]==point and card.lastPoint[2]==p and card.scale==1)
+    end
+    check("TOPLEFT")
+    x,scale = 420,1.35
+    check("TOPRIGHT")
+    w,x,scale,y = 560,60,1,200
+    check("BOTTOM")
+    y = 790
+    check("TOP")
+    w,h = 230,180
+    icon.scripts.OnEnter(icon)
+    assert(card.scale*card.layoutWidth<=w and card.scale*card.layoutHeight<=h)
+    icon.scripts.OnLeave(icon)
+    UIParent.GetWidth,UIParent.GetHeight,p.GetEffectiveScale = getW,getH,getScale
+    p.GetLeft,p.GetRight,p.GetTop,p.GetBottom = getL,getR,getTop,getBottom
 end)
 test("pet badge fits both lines inside the face height and refreshes identity without hover", function()
     local d = F.loadSettings({})
@@ -1269,7 +1441,7 @@ test("context menus bind and unbind native, profile and shared care shortcuts", 
     slots[2] = {"PET_ACTION_FOLLOW", "PET_FOLLOW_TEXTURE", true}
     local function menu(button) button.scripts.OnMouseUp(button, "RightButton") end
     menu(follow)
-    assert(items["Pet bar slot 2"])
+    assert(items["Changes WoW pet bar slot 2"])
     items["Unbind CTRL-2"].click()
     assert(not owner["CTRL-2"] and saves == 1)
     menu(follow)
@@ -1463,6 +1635,16 @@ test("Feed opens bag choices beneath the panel and targets only the selected edi
     local first, second = unpack(tray.choices)
     assert(#tray.choices == 2 and first.food.id == 100 and first.count:GetText() == 7 and second.food.id == 103)
     assert(not feed.attributes["*type1"] and not first.attributes["*type1"])
+    ForeverPetModesFavoriteFood=nil
+    first.scripts.OnMouseDown(first)
+    first.scripts.PreClick(first,"RightButton")
+    assert(not first.attributes["*type1"] and ForeverPetModesFavoriteFood==100)
+    first.scripts.PostClick(first,"RightButton")
+    assert(first.star:IsShown() and not second.star:IsShown() and tray:IsShown())
+    second.scripts.OnMouseDown(second)
+    second.scripts.PreClick(second,"RightButton")
+    second.scripts.PostClick(second,"RightButton")
+    assert(not first.star:IsShown() and second.star:IsShown() and ForeverPetModesFavoriteFood==103)
     bag[1].itemID = 101
     first.scripts.PreClick(first)
     assert(not first.attributes["*type1"])
@@ -1473,7 +1655,9 @@ test("Feed opens bag choices beneath the panel and targets only the selected edi
     tray.scripts.OnEvent(tray)
     flush()
     first.scripts.PreClick(first)
-    assert(first.food.id == 104 and not first.attributes["*type1"])
+    assert(first.food.id == 104 and not first.attributes["*type1"] and second.star:IsShown())
+    first.scripts.PreClick(first,"RightButton")
+    assert(ForeverPetModesFavoriteFood==103)
     first.scripts.PostClick(first)
     combat = true
     first.scripts.PreClick(first)
@@ -1563,6 +1747,15 @@ test("skill display choices save, cancel and default to both for old or invalid 
     press("Save")
     assert(F.loadSettings(ForeverPetModesDB).skillDisplay == "Name only")
 end)
+-- Compare the displayed portion of the atlas against its actual source aspect.
+local function checkBearProportions(art)
+    local u1, u2, v1, v2 = unpack(art.texCoords)
+    local fraction = (u2 - u1) / (248 / 512)
+    assert(math.abs(u2 - 508 / 512) < 0.0001 and v1 == 0 and v2 == 1)
+    assert(fraction >= 0.6999 and fraction <= 1.0001)
+    assert(math.abs(art.layoutWidth / art.layoutHeight - fraction * 714 / 770) < 0.001)
+    return fraction
+end
 test("resize grip preserves the top left, reflows skills and saves size across folding and reload", function()
     local d = F.loadSettings({})
     d.width, d.height, d.title, d.scale = 75, 32, false, 1.25
@@ -1580,25 +1773,30 @@ test("resize grip preserves the top left, reflows skills and saves size across f
     function UIParent:GetTop() return 800 end
     function UIParent:GetBottom() return 0 end
     local w, h, col = p.layoutWidth, p.layoutHeight, p.contentWidth
+    local normalArt = p.mantle.bear.layoutHeight
     assert(p.chips[2].y > 0 and grip.shown)
     cursorX, cursorY = 500, 500
     grip.scripts.OnDragStart(grip)
     cursorX, cursorY = 750, 425
     grip.scripts.OnUpdate(grip, 0.05)
     assert(p.layoutWidth == w + 200 and p.layoutHeight == h + 60)
+    local resizedArt = p.mantle.bear.layoutHeight
+    assert(resizedArt > normalArt)
+    checkBearProportions(p.mantle.bear)
     assert(p.chips[2].y == 0 and p.contentWidth == col + 200)
     assert(d.position.point == "TOPLEFT" and d.position.relative == "TOPLEFT")
     assert(d.position.x == 125 and d.position.y == -100)
     grip.scripts.OnDragStop(grip)
     assert(not grip.scripts.OnUpdate)
     F.togglePetControls()
-    assert(p.layoutHeight < h + 60 and not p.resizeGrip.shown)
+    assert(p.layoutHeight < h + 60 and not p.resizeGrip.shown and not p.mantle.bear.shown)
     assert(F.applySettings(F.loadSettings(ForeverPetModesDB)))
     assert(F.db.columnWidth == col + 200 and F.db.minPanelHeight == h + 60)
     F.togglePetControls()
     assert(p.layoutHeight == h + 60 and p.contentWidth == col + 200)
+    assert(p.mantle.bear.shown and p.mantle.bear.layoutHeight == resizedArt)
     grip.scripts.OnClick(grip, "RightButton")
-    assert(p.contentWidth == col and p.layoutHeight == h)
+    assert(p.contentWidth == col and p.layoutHeight == h and p.mantle.bear.layoutHeight == normalArt)
     grip.scripts.OnDragStart(grip)
     combat = true
     grip.scripts.OnUpdate(grip, 0.05)
@@ -1606,6 +1804,114 @@ test("resize grip preserves the top left, reflows skills and saves size across f
     assert(not grip.scripts.OnUpdate and F.db.columnWidth == 0)
     combat = false
     F.indicatorRows = original
+end)
+test("the banner joins the corner at normal height and keeps the seal round during drags", function()
+    local p, d = F.panel, F.loadSettings({minPanelHeight=144})
+    assert(F.applySettings(d))
+    local a = p.mantle
+    assert(a.banner.shown and a.seal.shown and a.bear.shown and a.rule.shown and not p.crest.shown)
+    assert(a.banner.lastPoint[2] == a.seal and a.banner.lastPoint[3] == "BOTTOMRIGHT")
+    local width, height, cloth = a.seal.layoutWidth, a.seal.layoutHeight, a.banner.layoutHeight
+    local function checkJoin()
+        local hem = height - a.seal.lastPoint[5] + a.banner.layoutHeight
+        local base = p.layoutHeight - a.bear.lastPoint[5]
+        assert(hem > base - a.bear.layoutHeight and hem < base)
+        assert(a.seal.layoutHeight == height and a.seal.layoutWidth == width)
+    end
+    checkJoin()
+    d.minPanelHeight = 180
+    F.layout(true)
+    checkJoin()
+    assert(a.banner.layoutHeight > cloth)
+    F.togglePetControls()
+    assert(p.crest.shown and not a.seal.shown and not a.banner.shown and not a.bear.shown and not a.rule.shown)
+    F.togglePetControls()
+    checkJoin()
+    d.title, d.opacity = false, 0
+    assert(F.applySettings(d))
+    assert(not a.rule.shown and a.banner.alpha == 0 and a.seal.alpha == 0 and a.bear.alpha == 0)
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("the banner layers over the enlarged bear and resizing reveals its full shoulder", function()
+    local p = F.panel
+    local d = F.loadSettings({minPanelHeight=144, columnWidth=195})
+    assert(F.applySettings(d))
+    local art, banner = p.mantle.bear, p.mantle.banner
+    assert(art.layer == banner.layer and art.sublevel < banner.sublevel)
+    assert(art.mask == p.mantle.mask and art.mask.lastPoint[2] == p.bg)
+    assert(art.mask.lastPoint[5] > art.lastPoint[5])
+    assert(art.layoutHeight == 72 and checkBearProportions(art) < 0.8)
+    assert(p.layoutWidth == 505 and p.contentWidth == 195)
+    assert(p.moodIcon.lastPoint[2] == 270)
+    local fraction = checkBearProportions(art)
+    for h = 144, 420 do
+        d.minPanelHeight = h
+        F.layout(true)
+        local shown = checkBearProportions(art)
+        if art.lastPoint[4] + art.layoutWidth > p.footer.lastPoint[2] then
+            local bottom = p.buttonHeight + 2 * p.statusInset + p.status:GetStringHeight()
+            if p.abilities.layoutHeight > 1 then bottom = bottom + F.panelMetrics.gap + p.abilities.layoutHeight end
+            assert(p.layoutHeight - art.lastPoint[5] - art.layoutHeight >= bottom)
+        end
+        assert(art.mask.layoutWidth >= art.layoutWidth + 20 and art.mask.layoutHeight >= art.layoutHeight + 20)
+        assert(math.abs(shown - fraction) < 0.03)
+        fraction = shown
+    end
+    assert(math.abs(fraction - 1) < 0.001)
+    d.minPanelHeight = 144
+    F.layout(true)
+    assert(art.layoutHeight == 72 and checkBearProportions(art) < 0.8)
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("bear engraving scales to the available space without stretching or displacing controls", function()
+    local p, original = F.panel, F.indicatorRows
+    F.indicatorRows = function() return {{name="Growl", rules={}}, {name="Claw", rules={}}} end
+    local d = F.loadSettings({columnWidth=523})
+    assert(F.applySettings(d))
+    local art, x = p.mantle.bear, p.footer.lastPoint[2]
+    local width, previous = p.layoutWidth, art.layoutHeight
+    for _,height in ipairs({180, 210, 270, 368}) do
+        d.minPanelHeight = height
+        F.layout(true)
+        assert(p.layoutWidth == width and p.layoutHeight == height and p.footer.lastPoint[2] == x)
+        assert(art.layoutHeight > previous)
+        checkBearProportions(art)
+        assert(art.lastPoint[2] == p.bg and art.lastPoint[4] == 3 and art.lastPoint[5] == 1)
+        assert(height - art.lastPoint[5] - art.layoutHeight >= 26)
+        previous = art.layoutHeight
+    end
+    local skillsBottom = p.buttonHeight + p.status:GetStringHeight() + 2 * p.statusInset
+        + F.panelMetrics.gap + p.abilities.layoutHeight
+    assert(art.layoutHeight > 220 and p.layoutHeight - art.lastPoint[5] - art.layoutHeight >= skillsBottom)
+    d.columnWidth = 650
+    F.layout(true)
+    assert(p.layoutWidth > width and art.layoutHeight == previous)
+    d.columnWidth, d.minPanelHeight = 150, 800
+    F.layout(true)
+    assert(art.lastPoint[4] + art.layoutWidth < x + p.contentWidth)
+    assert(art.lastPoint[5] == 1 and math.abs(art.layoutWidth / art.layoutHeight - 714 / 770) < 0.001)
+    F.indicatorRows = original
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("bear engraving follows live skill reflow while combat locks the outer frame", function()
+    local p, original, rows = F.panel, F.indicatorRows, {}
+    F.indicatorRows = function() return rows end
+    assert(F.applySettings(F.loadSettings({columnWidth=150, minPanelHeight=205})))
+    local height, artHeight = p.layoutHeight, p.mantle.bear.layoutHeight
+    for i = 1, 8 do rows[i] = {name="Skill " .. i, rules={}} end
+    combat = true
+    F.layoutStatus(p, p.moodIcon.state, p.statusMatches)
+    assert(p.layoutHeight == height and p.buttonHeight + p.footer.layoutHeight > height)
+    assert(p.mantle.bear.lastPoint[2] == p.bg and p.mantle.bear.layoutHeight < artHeight)
+    assert(p.mantle.bear.lastPoint[4] + p.mantle.bear.layoutWidth <= p.footer.lastPoint[2])
+    combat = false
+    F.refresh()
+    assert(p.layoutHeight > height)
+    rows = {}
+    F.refresh()
+    assert(p.layoutHeight == height and p.mantle.bear.layoutHeight == artHeight)
+    F.indicatorRows = original
+    assert(F.applySettings(F.loadSettings({})))
 end)
 test("the movement gutter spans the top and stays clear of buttons with either title setting", function()
     local d, p = F.loadSettings({}), F.panel
@@ -2071,6 +2377,28 @@ test("two restricted hawks display native timers during the fight with no readab
     t.scripts.OnEvent(t, "PLAYER_REGEN_ENABLED")
     assert(not badge:IsVisible())
 end)
+test("a native-only hawk keeps native rounding when combat ends", function()
+    local t=F.panel.hawkTracker
+    local function fire(...) t.scripts.OnEvent(t,...) end
+    combat,hawkTime,summons=true,840,{}
+    fire("PLAYER_ENTERING_WORLD")
+    fire("PLAYER_REGEN_DISABLED")
+    summons[2]={secretOn,secret,secret,secret,secret,secret,secret}
+    fire("PLAYER_TOTEM_UPDATE",2)
+    assert(t.badge.lanes[1].nativeBar:IsShown())
+    combat,hawkTime=false,840.1
+    summons[2]={true,"Hawk",827.2,18,123,1,1293241}
+    fire("PLAYER_REGEN_ENABLED")
+    assert(t.badge.lanes[1].label:GetText()=="5s")
+    hawkTime=845
+    t.scripts.OnUpdate(t,4.9)
+    assert(t.badge.lanes[1].label:GetText()=="<1s")
+    summons[2]={true,"Hawk",845,18,123,1,1293241}
+    fire("PLAYER_TOTEM_UPDATE",2)
+    assert(t.badge.lanes[1].label:GetText()=="18s")
+    summons={}
+    fire("PLAYER_ENTERING_WORLD")
+end)
 test("an auto-hidden tracker wakes on combat entry and uses this hunter's observed slots", function()
     ForeverPetModesHawkSlots = nil
     assert(F.applySettings(F.loadSettings({showIdleHawks=false})))
@@ -2235,8 +2563,11 @@ test("compact commands give long shortcuts priority and keep their full click ta
     assert(not attack.keycap.shown and not attack.capRim.shown)
     attack.hotkey.GetText = nil
     d.icons = true
+    assert(F.applySettings(d) and attack.text.shown and soloButton.icon.shown)
+    assert(F.loadSettings({icons=true}).commandIcons)
+    d.commandIcons = true
     assert(F.applySettings(d) and not attack.glyph.shown and attack.icon.shown and not attack.text.shown)
-    d.icons, d.height = false, 20
+    d.commandIcons, d.height = false, 20
     assert(F.applySettings(d) and not attack.glyph.shown and attack.text.shown)
 end)
 test("the gilt skin upgrades only the previous standard opacity once", function()
@@ -2380,13 +2711,13 @@ test("the stance picker targets only a present native stance and rechecks its sl
     combat, slots = false, savedSlots
     F.refresh()
 end)
-test("stance menu hides on combat entry and bears stay inside minimal panels", function()
+test("stance menu hides on combat entry and the bear stays inside minimal panels", function()
     local d, savedSlots = F.loadSettings({showRecall=false, showCare=false, showHappiness=false}), slots
     slots = {[5]={"PET_MODE_DEFENSIVE", nil, true, true}, [10]={"PET_MODE_PASSIVE", nil, true, false}}
     assert(F.applySettings(d))
     local p = F.panel
     assert(p.stanceControl.hoverTexture)
-    assert(p.bears.layoutHeight <= p.layoutHeight - 10)
+    assert(p.mantle.bear.layoutHeight <= p.layoutHeight - 10)
     p.stanceControl.scripts.OnClick()
     assert(p.stanceMenu:IsShown())
     p.stanceMenu.scripts.OnEvent(p.stanceMenu, "PLAYER_REGEN_DISABLED")
@@ -2401,7 +2732,7 @@ test("compact strip adapts width to skill count, keeps wrapped controls centered
     assert(F.applySettings(d))
     local p = F.panel
     local left = p.lastPoint[4] - p.layoutWidth / 2
-    assert(p.crest.lastPoint[5] == -(F.panelMetrics.padding + p.compactRowHeight / 2))
+    assert(p.crest.lastPoint[2] == p.bg and p.crest.lastPoint[3] == "LEFT" and p.crest.lastPoint[5] == 0)
     assert(p.compactSkillsWidth == 0)
     slots[4] = {"Knurren", nil, false, false, true, true, 14916}
     F.refresh()
@@ -2413,8 +2744,7 @@ test("compact strip adapts width to skill count, keeps wrapped controls centered
     F.refresh()
     assert(p.compactSkillsWidth == 118 and p.lastPoint[4] - p.layoutWidth / 2 == left)
     assert(p.dragStrip.layoutHeight == p.layoutHeight)
-    local rowH = p.layoutHeight - 2 * F.panelMetrics.padding
-    assert(p.crest.lastPoint[5] == -(F.panelMetrics.padding + rowH / 2))
+    assert(p.crest.lastPoint[2] == p.bg and p.crest.lastPoint[3] == "LEFT" and p.crest.lastPoint[5] == 0)
     d = F.loadSettings({indicatorMode="Pinned abilities", pinnedAbilities={[17253]=true}})
     slots = {[4]={"Knurren", nil, false, false, true, true, 14916}, [5]={"PET_MODE_DEFENSIVE", nil, true, true}}
     assert(F.applySettings(d))
@@ -2478,9 +2808,15 @@ test("reskinned settings, hotkey clearance, compact stance menu, and max-level H
     d.petControlsCollapsed = true
     assert(F.applySettings(d))
     assert(p.compactStance.kind == "Button" and p.compactStance:IsShown())
+    p:Show()
     p.compactStance.scripts.OnClick(p.compactStance)
-    assert(p.stanceMenu:IsShown() and p.stanceMenu.layoutWidth >= 128)
-    p.stanceMenu:Hide()
+    assert(p.stanceMenu:IsVisible() and p.stanceMenu.layoutWidth >= 128)
+    local passive = p.stanceMenu.choices[2]
+    assert(passive:IsVisible() and passive.enabled)
+    passive.scripts.PreClick(passive)
+    assert(passive.attributes.macrotext1:find("PetActionButton10"))
+    passive.scripts.PostClick(passive)
+    assert(not p.stanceMenu:IsVisible())
     GetPetExperience = function() return 0, 0 end
     F.refresh()
     assert(not p.moodIcon.xp:IsShown() and p.moodIcon.health:IsShown() and p.moodIcon.health.lastPoint[5] < 0)
@@ -2494,5 +2830,494 @@ test("reskinned settings, hotkey clearance, compact stance menu, and max-level H
     press("Cancel")
     assert(not w:IsShown())
 end)
+test("compact stays in sync with native changes, including unreadable combat data", function()
+    local saved, p = slots, F.panel
+    slots = {[5]={"PET_MODE_DEFENSIVE",nil,true,true}, [10]={"PET_MODE_PASSIVE",nil,true,false},
+        [4]={"Knurren",nil,false,false,true,true,14916}, [6]={"Claw",nil,false,false,true,true,16830}}
+    local d = F.loadSettings({})
+    assert(F.applySettings(d))
+    local full = p.layoutWidth
+    F.togglePetControls()
+    assert(p.layoutWidth <= full and p.compactStance.layoutWidth >= 24)
+    assert(p.compactStance.stance == "Defensive")
+    combat = true
+    slots[5][4], slots[10][4], slots[4][6] = false, true, false
+    event("PET_BAR_UPDATE")
+    flush()
+    assert(p.compactStance.stance == "Passive" and dungeonButton.mark.shown and not dungeonButton.warning.shown)
+    slots[10][4] = secret
+    F.refresh()
+    assert(not p.compactStance.stance and not dungeonButton.mark.shown)
+    combat = false
+    slots[10][4] = true
+    local oldWidth = UIParent.GetWidth
+    UIParent.GetWidth = function() return 680 end
+    d.scale = 2
+    for i=3,4 do
+        d.profiles[i]=F.copy(d.profiles[1])
+        d.profiles[i].label="Long custom profile "..i
+        d.profiles[i].favorite="None"
+    end
+    assert(F.applySettings(d))
+    assert(p.layoutWidth * p.scale <= 680 and p.viewToggle.shown)
+    slots, UIParent.GetWidth = saved, oldWidth
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("isolated vitals skip binding preparation and still detect death", function()
+    local bind, calls = F.bind, 0
+    F.bind = function(...) calls = calls + 1 return bind(...) end
+    event("UNIT_HEALTH","pet")
+    flush()
+    assert(calls == 0)
+    dead = true
+    event("UNIT_HEALTH","pet")
+    flush()
+    assert(calls > 0 and not soloButton.mark.shown)
+    F.bind, dead = bind, false
+    F.refresh()
+end)
+test("optional skills skip only missing spells and still require core Growl", function()
+    local profile=F.copy(F.defaults.profiles[1])
+    profile.rules=assert(F.parseRules("2649=on, 16830=off?"))
+    local pet={stance="Defensive",slots={Defensive=5},abilities={{name="Knurren",id=2649,on=true}}}
+    assert(F.rulesText(profile.rules)=="2649=on, 16830=off?")
+    assert(F.matchesProfile(profile,pet) and F.macro(profile,pet))
+    pet.abilities[2]={name="Claw",id=16830,on=true}
+    assert(not F.matchesProfile(profile,pet) and F.macro(profile,pet):find("Claw"))
+    pet.abilities[1]=pet.abilities[2]
+    assert(not F.matchesProfile(profile,pet) and not F.macro(profile,pet))
+    assert(not F.parseRules("2649=on??"))
+    assert(F.profilesOverlap(profile,{stance="Defensive",rules={}}))
+    assert(not F.profilesOverlap(profile,{stance="Defensive",rules={{id=2649,on=false}}}))
+end)
+test("color previews and optional settings are drafts until Save", function()
+    local old, original = ColorPickerFrame, slots
+    slots={[5]={"PET_MODE_DEFENSIVE",nil,true,true},[4]={"Knurren",nil,false,false,true,true,14916},
+        [6]={"Claw",nil,false,false,true,true,16830}}
+    local picker
+    ColorPickerFrame={SetupColorPickerAndShow=function(_,opts) picker=opts end,
+        GetColorRGB=function() return 1,0.5,0 end}
+    assert(F.applySettings(F.loadSettings({})))
+    F.openSettings()
+    press("Solo")
+    local pick,w
+    for _,f in ipairs(frames) do
+        if f.ability and f.buttons and f:IsVisible() and f.ability.name=="Claw" then pick=f end
+        if f.globalName=="ForeverPetModesSettings" then w=f end
+    end
+    pick.buttons[2].scripts.OnClick()
+    pick.optional.scripts.OnClick()
+    assert(w.previewSummary:GetText():find("Claw") and w.previewSummary:GetText():find("if present"))
+    press("Advanced")
+    local color=fieldControl("Active color (hex)","EditBox")
+    color.swatch.scripts.OnClick()
+    picker.swatchFunc()
+    assert(color:GetText()=="FF8000" and F.db.profiles[1].color=="237440")
+    picker.cancelFunc()
+    assert(color:GetText()=="237440")
+    color.swatch.scripts.OnClick()
+    picker.swatchFunc()
+    press("Save")
+    assert(F.db.profiles[1].rules[2].optional and F.db.profiles[1].color=="FF8000")
+    F.openSettings()
+    press("New profile")
+    assert(w.overlap:GetText():find("Solo"))
+    press("Cancel")
+    assert(#F.db.profiles==2)
+    ColorPickerFrame,slots=old,original
+    assert(F.applySettings(F.loadSettings({})))
+end)
+test("compact geometry contains the badge, stance, skills and expand control at high scale", function()
+    local p=F.panel
+    combat,dead,exists,bar=false,false,true,true
+    local oldWidth,oldSlots=UIParent.GetWidth,slots
+    local function check(width, scale, n, mode, badge, count)
+        UIParent.GetWidth = function() return width end
+        local d = F.loadSettings({petControlsCollapsed=true, scale=scale, skillDisplay=mode, showHappiness=badge})
+        for i=3,n do
+            d.profiles[i]={label="Custom "..i,icon=1,rules={},color="123456",stance="Defensive",favorite="None"}
+        end
+        slots = {[5]={"PET_MODE_DEFENSIVE",nil,true,true},[10]={"PET_MODE_PASSIVE",nil,true,false}}
+        if count==0 then d.profiles[1].rules,d.profiles[2].rules={},{} end
+        for k=1,count do
+            slots[k]={k==1 and "Knurren" or "Skill "..k,132110,false,false,true,true,k==1 and 14916 or 16000+k}
+        end
+        assert(F.applySettings(d))
+        assert(p.layoutWidth*p.scale <= width)
+        local diameter = p.crest.layoutWidth
+        assert(diameter == p.crest.layoutHeight and diameter >= 27 and diameter <= p.layoutHeight)
+        local center = p.crest.lastPoint[4]
+        assert(center == p.compactBody.lastPoint[4] and p.crest.lastPoint[5] == 0)
+        assert(center - diameter / 2 >= 0 and center + diameter / 2 <= p.dragStrip.layoutWidth - 2)
+        local paw = p.readiness
+        local ringX = center + paw.glow.lastPoint[4]
+        assert(ringX == center + diameter / 32)
+        assert(math.abs(paw.glow.layoutWidth * 40 / 128 - diameter * 56 / 128) < 0.001)
+        local badgeRight = ringX + paw.badge.lastPoint[4] + paw.badge.layoutWidth / 2
+        local hitRight = center + diameter / 2 - paw.hitInsets[2]
+        assert(badgeRight <= hitRight and hitRight <= p.dragStrip.layoutWidth)
+        local endX = p.layoutWidth - p.viewToggle.layoutWidth - F.panelMetrics.padding
+        assert(p.compactSkillsX + p.compactSkillsWidth < endX)
+        local stance = p.compactStance
+        assert(stance.lastPoint[2] + stance.layoutWidth <= p.compactSkillsX)
+        if badge then assert(p.moodIcon.lastPoint[2] + p.moodIcon.layoutWidth <= stance.lastPoint[2]) end
+        for k=1,count do
+            local chip = p.chips[k]
+            assert(chip.shown and chip.x + chip.layoutWidth <= p.compactSkillsWidth)
+            assert(chip.y + chip.layoutHeight <= p.layoutHeight - 2*F.panelMetrics.padding)
+        end
+    end
+    for _,width in ipairs({600,820,1200,1920}) do
+        for _,scale in ipairs({0.7,1,1.5,2}) do
+            for _,n in ipairs({2,3,4,7}) do
+                for _,mode in ipairs({"Name only","Icon only","Icon and name"}) do
+                    for _,count in ipairs({0,1,2,4}) do
+                        check(width,scale,n,mode,true,count)
+                        check(width,scale,n,mode,false,count)
+                    end
+                end
+            end
+        end
+    end
+    UIParent.GetWidth,slots=oldWidth,oldSlots
+    assert(F.applySettings(F.loadSettings({})))
+end)
+do
+    local oldSlots, oldInside, oldHasPetUI = slots, inside, HasPetUI
+    local oldInstance, oldGroup, oldInfo, oldGUID = IsInInstance, IsInGroup, GetInstanceInfo, UnitGUID
+    local p, paw = F.panel, F.panel.readiness
+    local kind, instance, grouped, pet, hunter = "party", 125, true, "Pet-A", true
+    function IsInInstance() return inside, kind end
+    function IsInGroup() return grouped end
+    function GetInstanceInfo() return nil, nil, nil, nil, nil, nil, nil, instance end
+    function UnitGUID(unit) if unit == "pet" then return pet end end
+    function HasPetUI() return true, hunter end
+    local function setBar(passive, growl)
+        slots = {
+            [4]={"Knurren", nil, false, false, true, growl, 14916},
+            [5]={"PET_MODE_DEFENSIVE", nil, true, not passive},
+            [10]={"PET_MODE_PASSIVE", nil, true, passive},
+        }
+    end
+    local function update(name, unit)
+        event(name, unit)
+        flush()
+    end
+    local function visible(expected)
+        assert(paw:IsShown() == expected and (paw.notice ~= nil) == expected)
+        assert(paw.glow:IsShown() == expected and paw.badge:IsVisible() == expected)
+        if not expected then assert(not paw.card:IsShown()) end
+    end
+    local function fresh()
+        instance, inside, kind, grouped, pet, hunter = 125, true, "party", true, "Pet-A", true
+        exists, dead, bar = true, false, true
+        setBar(false, true)
+        assert(F.applySettings(F.loadSettings({})))
+        visible(true)
+    end
+
+    test("readiness halo follows the seal and leaves the profile buttons above the glow", function()
+        fresh()
+        local glow, badge = paw.glow, paw.badge
+        assert(glow.parent == p and glow.layer == "OVERLAY" and badge.parent == paw)
+        assert(glow.texturePath == [[Interface\AddOns\ForeverPetModes\Media\Readiness]])
+        assert(badge.texturePath == glow.texturePath and badge.layoutWidth >= 14)
+        assert(glow.texCoords[1] == 0 and glow.texCoords[2] == 0.5)
+        assert(badge.texCoords[1] == 0.5 and badge.texCoords[2] == 1)
+        assert(glow.lastPoint[2] == paw and glow.lastPoint[4] == 0 and glow.layoutWidth == 48)
+        F.togglePetControls()
+        assert(glow.lastPoint[4] > 0 and glow.layoutWidth == glow.layoutHeight)
+        F.togglePetControls()
+        assert(glow.lastPoint[4] == 0 and glow.layoutWidth == 48)
+        paw.scripts.OnClick(paw, "RightButton")
+        visible(false)
+    end)
+
+    test("readiness uses the live rank and the same accessible paw in both layouts", function()
+        local messages = #chat
+        fresh()
+        assert(paw.lastPoint[2] == p.mantle.seal and paw.layoutWidth == 30)
+        assert(paw.frameLevel > p.dragStrip:GetFrameLevel() and not paw.protected)
+        assert(paw.notice.profile == F.db.profiles[2] and paw.notice.context == "Dungeon")
+        local changes = paw.notice.changes
+        assert(#changes == 2 and changes[1].current == "Defensive" and changes[1].target == "Passive")
+        assert(changes[2].name == "Knurren" and changes[2].current == "ON" and changes[2].target == "OFF")
+        paw.scripts.OnEnter()
+        assert(paw.card:IsShown() and paw.card.action:GetText():find("Dungeon"))
+        assert(paw.card.lastPoint[1] == "BOTTOMLEFT" and paw.card.lastPoint[2] == p)
+        assert(paw.card.changes[2].name:GetText() == "Knurren")
+        setBar(true, true)
+        update("PET_BAR_UPDATE")
+        assert(paw.card:IsShown() and paw.card.changes[1].name:GetText() == "Knurren")
+        assert(not paw.card.changes[2].name:IsShown() and #paw.notice.changes == 1)
+        paw.scripts.OnLeave()
+        assert(not paw.card:IsShown())
+        local d = F.copy(F.db)
+        d.locked, d.showHappiness, d.title = true, false, false
+        assert(F.applySettings(d))
+        F.togglePetControls()
+        visible(true)
+        assert(p.compact and not p.dragStrip:IsShown() and paw.lastPoint[2] == p.crest)
+        assert(paw.layoutWidth == p.crest.layoutWidth and paw.layoutHeight == p.crest.layoutHeight)
+        local position = F.db.position
+        paw.scripts.OnDragStart()
+        paw.scripts.OnDragStop()
+        assert(position == F.db.position)
+        paw.scripts.OnEnter()
+        assert(paw.card:IsShown() and not paw.attributes.type1 and #chat == messages)
+        setBar(true, false)
+        update("PET_BAR_UPDATE")
+        visible(false)
+        F.togglePetControls()
+        setBar(false, true)
+        update("PET_BAR_UPDATE")
+        visible(true)
+    end)
+
+    test("readiness dismissal follows this pet and visit across layout, zone and combat refreshes", function()
+        fresh()
+        paw.scripts.OnEnter()
+        paw.scripts.OnClick(paw, "RightButton")
+        visible(false)
+        F.togglePetControls()
+        update("UNIT_PET", "party1")
+        update("UNIT_PET", "player")
+        update("ZONE_CHANGED_NEW_AREA")
+        update("PLAYER_ENTERING_WORLD")
+        update("GROUP_ROSTER_UPDATE")
+        combat = true
+        update("PLAYER_REGEN_DISABLED")
+        combat = false
+        update("PLAYER_REGEN_ENABLED")
+        visible(false)
+        pet = "Pet-B"
+        update("UNIT_PET", "player")
+        visible(true)
+        paw.scripts.OnClick(paw, "RightButton")
+        exists = false
+        update("UNIT_PET", "player")
+        visible(false)
+        exists = true
+        update("UNIT_PET", "player")
+        visible(true)
+        paw.scripts.OnClick(paw, "RightButton")
+        instance = 126
+        update("PLAYER_ENTERING_WORLD")
+        visible(true)
+        paw.scripts.OnClick(paw, "RightButton")
+        kind = "raid"
+        update("PLAYER_ENTERING_WORLD")
+        visible(true)
+        assert(paw.notice.context == "Raid")
+        inside, kind = false, "none"
+        setBar(true, false)
+        update("PLAYER_ENTERING_WORLD")
+        visible(false)
+        grouped = false
+        update("GROUP_ROSTER_UPDATE")
+        visible(true)
+        assert(paw.notice.profile == F.db.profiles[1])
+        paw.scripts.OnClick(paw, "RightButton")
+        grouped = true
+        update("GROUP_ROSTER_UPDATE")
+        grouped = false
+        update("GROUP_ROSTER_UPDATE")
+        visible(true)
+    end)
+
+    test("readiness requires a known context, live Hunter, readable state and actionable button", function()
+        fresh()
+        paw.scripts.OnEnter()
+        combat = true
+        update("PLAYER_REGEN_DISABLED")
+        visible(false)
+        combat = false
+        update("PLAYER_REGEN_ENABLED")
+        visible(true)
+        for _, value in ipairs({"arena", "pvp", "scenario", "none", secret}) do
+            kind = value
+            F.refresh()
+            visible(false)
+        end
+        inside, kind, grouped = false, "none", secret
+        F.refresh()
+        visible(false)
+        inside, kind, instance = true, "party", secret
+        F.refresh()
+        visible(false)
+        instance, pet = 125, secret
+        F.refresh()
+        visible(false)
+        pet, hunter = "Pet-A", false
+        F.refresh()
+        visible(false)
+        hunter, dead = true, true
+        F.refresh()
+        visible(false)
+        dead, bar = false, false
+        F.refresh()
+        visible(false)
+        bar, slots[5][4] = true, false
+        F.refresh()
+        visible(false)
+        setBar(false, secret)
+        F.refresh()
+        visible(false)
+        setBar(false, nil)
+        F.refresh()
+        visible(false)
+        slots[4] = nil
+        F.refresh()
+        visible(false)
+        setBar(false, true)
+        PetActionButton10 = nil
+        F.refresh()
+        visible(false)
+        PetActionButton10 = nativeButton
+        F.refresh()
+        visible(true)
+        local oldModifier = IsModifierKeyDown
+        IsModifierKeyDown = function() return true end
+        update("MODIFIER_STATE_CHANGED")
+        visible(false)
+        IsModifierKeyDown = oldModifier
+        update("MODIFIER_STATE_CHANGED")
+        visible(true)
+    end)
+
+    test("Solo readiness follows manual Dungeon switches until right-click dismissal", function()
+        for _, compact in ipairs({false,true}) do
+            fresh()
+            inside,kind,grouped = false,"none",false
+            assert(F.applySettings(F.loadSettings({petControlsCollapsed=compact})))
+            visible(false)
+            local function switch(button, passive)
+                button.scripts.PreClick(button, "LeftButton")
+                setBar(passive, not passive)
+                button.scripts.PostClick(button, "LeftButton")
+            end
+            switch(dungeonButton, true)
+            visible(true)
+            assert(paw.notice.profile == F.db.profiles[1] and #paw.notice.changes == 2)
+            switch(soloButton, false)
+            visible(false)
+            slots[4][6] = false
+            update("PET_BAR_UPDATE")
+            visible(true)
+            paw.scripts.OnClick(paw, "RightButton")
+            switch(soloButton, false)
+            switch(dungeonButton, true)
+            visible(false)
+        end
+    end)
+
+    test("readiness follows manual stance and skill changes and keeps partial fixes visible", function()
+        fresh()
+        local chip = p.chips[1].action
+        chip.scripts.PreClick(chip)
+        slots[4][6] = false
+        chip.scripts.PostClick(chip)
+        visible(true)
+        assert(#paw.notice.changes == 1 and paw.notice.changes[1].name == "Stance")
+        chip.scripts.PreClick(chip)
+        chip.scripts.PostClick(chip)
+        visible(true)
+        slots[4][6] = true
+        update("PET_BAR_UPDATE")
+        visible(true)
+        fresh()
+        soloButton.scripts.PostClick(soloButton, "LeftButton")
+        visible(true)
+        fresh()
+        setBar(true, true)
+        F.refresh()
+        local defensive = p.stanceMenu.choices[1]
+        defensive.scripts.PreClick(defensive)
+        defensive.scripts.PostClick(defensive)
+        visible(true)
+        setBar(false, true)
+        update("PET_BAR_UPDATE")
+        visible(true)
+        fresh()
+        dungeonButton.scripts.PostClick(dungeonButton, "LeftButton")
+        assert(F.pending)
+        visible(false)
+        for _ = 1, 4 do flush() end
+        assert(F.failedProfile == F.db.profiles[2])
+        visible(false)
+        setBar(true, false)
+        F.refresh()
+        assert(not F.failedProfile)
+        visible(false)
+    end)
+
+    test("readiness remembers explicit preferences and skips optional but never required missing rules", function()
+        fresh()
+        local d = F.copy(F.db)
+        local custom = {label="Quiet", stance="Passive", icon=132110, color="123456", favorite="None",
+            rules=assert(F.parseRules("2649=off, 14916=off, 17253=off?"))}
+        table.insert(d.profiles, custom)
+        F.ensureProfileIDs(d)
+        d.readiness.dungeon = custom.bindingID
+        assert(F.applySettings(d))
+        visible(true)
+        assert(#paw.notice.changes == 2 and paw.notice.profile == custom)
+        slots[6] = {"Bite",nil,false,false,true,true,17253}
+        F.refresh()
+        assert(#paw.notice.changes == 3 and paw.notice.changes[3].name == "Bite")
+        custom.rules[2].on = true
+        F.refresh()
+        visible(false)
+        custom.rules[2].on = false
+        custom.rules[3].optional, slots[6] = nil, nil
+        F.refresh()
+        visible(false)
+        local restored = F.loadSettings({profiles={{label="Mine"}, {stance="Defensive"}}})
+        assert(restored.readiness.solo == 0 and restored.readiness.raid == 0 and restored.readiness.dungeon == 0)
+        restored = F.loadSettings({readiness={solo=0, dungeon=999999, raid="bad"}})
+        assert(restored.readiness.solo == 0 and restored.readiness.dungeon == 0 and restored.readiness.raid == 0)
+    end)
+
+    test("readiness settings stage new profiles, cancel, rename, deletion and reset by stable ID", function()
+        fresh()
+        F.openSettings()
+        press("Pet Readiness")
+        choose("Dungeons", "Off")
+        press("Cancel")
+        visible(true)
+        F.openSettings()
+        press("New profile")
+        fieldControl("Button label", "EditBox"):SetText("Scout")
+        press("Pet Readiness")
+        choose("Dungeons", "Scout")
+        choose("Raids", "Off")
+        press("Save")
+        local id = F.db.profiles[3].bindingID
+        assert(id and F.db.readiness.dungeon == id and F.db.readiness.raid == 0)
+        visible(false)
+        F.openSettings()
+        press("Scout")
+        fieldControl("Button label", "EditBox"):SetText("Watch")
+        press("Save")
+        assert(F.loadSettings(F.db).readiness.dungeon == id)
+        F.openSettings()
+        press("Watch")
+        press("Remove profile")
+        press("Save")
+        assert(F.db.readiness.dungeon == 0 and F.db.readiness.raid == 0)
+        visible(false)
+        F.openSettings()
+        press("Reset to defaults")
+        press("Save")
+        assert(F.db.readiness.solo == F.db.profiles[1].bindingID)
+        assert(F.db.readiness.raid == F.db.profiles[2].bindingID)
+        visible(true)
+    end)
+
+    slots, inside, HasPetUI = oldSlots, oldInside, oldHasPetUI
+    IsInInstance, IsInGroup, GetInstanceInfo, UnitGUID = oldInstance, oldGroup, oldInfo, oldGUID
+    assert(F.applySettings(F.loadSettings({})))
+end
+assert(loadfile("tests/tooltips.lua"))()(F,test,soloButton,secret)
 assert(loadfile("tests/training.lua"))()(F,test,frames)
 print(count .. " tests passed")

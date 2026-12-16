@@ -83,6 +83,7 @@ function F.readPet()
         elseif flagged(allowed) and type(id) == "number" and type(name) == "string" then
             state.abilities[#state.abilities + 1] = {
                 id = id, name = name, icon = icon, on = flagged(enabled),
+                autocastKnown = flagged(enabled) or enabled == false or enabled == 0,
             }
         end
     end
@@ -107,21 +108,30 @@ end
 
 function F.readPetHealth()
     if not readable(UnitExists("pet")) then return end
-    return readable(UnitHealth("pet")), readable(UnitHealthMax("pet"))
+    local health, maximum = UnitHealth("pet"), UnitHealthMax("pet")
+    local native = secret(health, maximum) and (secret(health) or type(health) == "number")
+        and (secret(maximum) or (type(maximum) == "number" and maximum > 0))
+    return readable(health), readable(maximum), native
 end
 
-function F.readPetDetails()
+function F.readPetVitals()
     local details = {}
     if not readable(UnitExists("pet")) then return details end
-    details.name, details.level = F.readPetIdentity()
-    details.family = readable(UnitCreatureFamily("pet"))
-    details.health, details.maxHealth = F.readPetHealth()
+    details.health, details.maxHealth, details.nativeHealth = F.readPetHealth()
     local powerType, token = UnitPowerType("pet")
     if not secret(powerType, token) and type(token) == "string" then
         details.resource = _G[token] or token
         details.power = readable(UnitPower("pet", powerType))
         details.maxPower = readable(UnitPowerMax("pet", powerType))
     end
+    return details
+end
+
+function F.readPetDetails()
+    local details = F.readPetVitals()
+    if not readable(UnitExists("pet")) then return details end
+    details.name, details.level = F.readPetIdentity()
+    details.family = readable(UnitCreatureFamily("pet"))
     local _, hunter = HasPetUI()
     if secret(hunter) or not hunter or not C_PetInfo then return details end
     if C_PetInfo.GetPetLoyalty then details.loyalty = readable(C_PetInfo.GetPetLoyalty()) end

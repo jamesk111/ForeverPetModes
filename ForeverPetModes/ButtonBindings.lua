@@ -8,7 +8,7 @@ local function target(button)
     if slot then
         local native = "BONUSACTIONBUTTON" .. slot
         if GetBindingKey(native) or not GetBindingKey(button.binding) then
-            return native, "Pet bar slot " .. slot
+            return native, "Changes WoW pet bar slot " .. slot
         end
     end
     return button.binding
@@ -118,6 +118,7 @@ function F.attachBindingMenu(button)
         local profile = self.profile
         local label = profile and profile.label or self.caption
         if not action or not label then return end
+        if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
         MenuUtil.CreateContextMenu(self, function(_, menu)
             menu:CreateTitle(label)
             if source then menu:CreateTitle(source) end

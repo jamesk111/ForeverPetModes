@@ -5,7 +5,7 @@ local appearance = {
     { "border", "Border thickness", 0, 6 }, { "opacity", "Background opacity", 0, 1 },
     { "inactive", "Inactive color (hex)", "color" },
     { "vertical", "Vertical layout", "toggle" }, { "icons", "Use profile icons", "toggle" },
-    { "title", "Show panel title", "toggle" },
+    { "title", "Show panel title", "toggle" }, { "commandIcons", "Icon-only pet commands", "toggle" },
 }
 local behavior = {
     { "locked", "Lock position", "toggle" }, { "hideNoPet", "Hide without a pet or care action", "toggle" },
@@ -25,6 +25,12 @@ local behavior = {
     { "panelHidden", "Show main panel", "toggle" },
     { "showIdleHawks", "Show empty hawk tracker", "toggle" },
 }
+local profileChoices = {}
+local readinessFields = {
+    { "solo", "Solo outdoors", profileChoices },
+    { "dungeon", "Dungeons", profileChoices },
+    { "raid", "Raids", profileChoices },
+}
 local profileFields = {
     { "label", "Button label", "label" }, { "stance", "Pet stance", { "Defensive", "Passive", "Aggressive", "Assist" } },
     { "color", "Active color (hex)", "color" }, { "icon", "Icon file ID", 1, 2147483647 },
@@ -34,13 +40,14 @@ local profileFields = {
 local sections = {
     {name="General", fields={"panelHidden", "showHawks", "showMinimap", "panelToggleClick", "huntersOnly",
         "hideNoPet", "hideCombat", "instance"}},
-    {name="Appearance", fields={"locked", "title", "vertical", "icons", "scale", "width", "height",
+    {name="Appearance", fields={"locked", "title", "vertical", "icons", "commandIcons", "scale", "width", "height",
         "spacing", "border", "opacity", "inactive"}},
     {name="Pet controls", fields={"showRecall", "showCare", "showHappiness", "showPetNumbers", "sound", "skillDisplay", "trainingHints", "indicatorMode"}},
+    {name="Pet Readiness", fields={"solo", "dungeon", "raid"}},
     {name="Hawk tracker", fields={"showHawks", "showIdleHawks"}},
 }
 local fieldsByKey, sectionFields = {}, {}
-for _, group in ipairs({appearance, behavior}) do
+for _, group in ipairs({appearance, behavior, readinessFields}) do
     for _, field in ipairs(group) do fieldsByKey[field[1]] = field end
 end
 for _, section in ipairs(sections) do
@@ -81,7 +88,7 @@ local function validSaved(field, value)
             if type(i) ~= "number" or i < 1 or i > #value or i ~= math.floor(i)
                 or type(rule) ~= "table" or type(rule.id) ~= "number" or rule.id < 1
                 or rule.id > 2147483647 or rule.id ~= math.floor(rule.id) or seen[rule.id]
-                or type(rule.on) ~= "boolean" then return false end
+                or type(rule.on) ~= "boolean" or (rule.optional~=nil and type(rule.optional)~="boolean") then return false end
             seen[rule.id] = true
         end
         for i = 1, #value do if value[i] == nil then return false end end
@@ -115,6 +122,7 @@ function F.ensureProfileIDs(db)
         end
     end
     db.nextProfileID = nextID
+    F.readiness.configure(db)
 end
 
 function F.loadSettings(saved)
@@ -139,6 +147,7 @@ function F.loadSettings(saved)
     else db.minimapAngle = F.defaults.minimapAngle end
     repair(db, appearance, F.defaults)
     repair(db, behavior, F.defaults)
+    if type(saved)=="table" and saved.commandIcons==nil then db.commandIcons=db.icons end
     for id, pinned in pairs(db.pinnedAbilities) do
         if type(id) ~= "number" or id < 1 or id > 2147483647 or id ~= math.floor(id) or pinned ~= true then
             db.pinnedAbilities[id] = nil
@@ -324,6 +333,74 @@ local function updateRow(row)
     row.title:SetAlpha(enabled and 1 or 0.48)
 end
 
+local rendering, colorOwner
+local colorField = {"color", "Color", "color"}
+
+local function updatePreview()
+    if rendering or not window or not window.preview or type(page) ~= "number" then return end
+    local profile = draft.profiles[page]
+    local proposed = F.copy(profile)
+    if advanced then
+        proposed.color = decode(profileFields[3],rows[1].input:GetText()) or profile.color
+        proposed.rules = F.parseRules(rows[3].input:GetText()) or profile.rules
+    else
+        proposed.label = decode(profileFields[1],rows[1].input:GetText()) or profile.label
+        proposed.stance = rows[2].value
+    end
+    local r,g,b = F.rgb(proposed.color)
+    window.preview.fill:SetColorTexture(r,g,b,1)
+    window.preview:SetText(proposed.label)
+    local summary = {proposed.stance}
+    local live = F.readPet()
+    for _,rule in ipairs(proposed.rules) do
+        local spell = F.resolve(live,rule.id)
+        local name = spell and spell.name or F.abilityName(rule.id) or ("Spell "..rule.id)
+        summary[#summary+1] = name..(rule.on and " ON" or " OFF")..(rule.optional and " if present" or "")
+    end
+    if #summary == 1 then summary[2]="Autocasts unchanged" end
+    window.previewSummary:SetText(table.concat(summary,"  ·  "))
+    local overlap = {}
+    for i,other in ipairs(draft.profiles) do
+        if i ~= page and F.profilesOverlap(proposed,other) then overlap[#overlap+1]=other.label end
+    end
+    window.overlap:SetText(#overlap>0 and "Can also match "..table.concat(overlap,", ") or "")
+end
+
+local function pickColor(owner, initial, apply)
+    local picker = ColorPickerFrame
+    if not picker or not picker.SetupColorPickerAndShow then
+        window.message:SetText("Enter six hex digits in the color field. Profile colors are in Advanced.")
+        return
+    end
+    local r,g,b=F.rgb(initial)
+    local request={}
+    colorOwner=request
+    local function set(hex)
+        if colorOwner==request and window:IsShown() and owner:IsVisible() then
+            apply(hex)
+            updatePreview()
+        end
+    end
+    local function byte(channel) return math.floor(channel*255+0.5) end
+    picker:SetupColorPickerAndShow({
+        r=r,g=g,b=b,hasOpacity=false,
+        swatchFunc=function()
+            local red,green,blue=picker:GetColorRGB()
+            set(string.format("%02X%02X%02X",byte(red),byte(green),byte(blue)))
+        end,
+        cancelFunc=function() set(initial) end,
+    })
+end
+
+local function showTip(owner, title, message)
+    GameTooltip:SetOwner(owner,"ANCHOR_NONE")
+    GameTooltip:SetText(title)
+    GameTooltip:AddLine(message,0.90,0.85,0.71,true)
+    F.showTooltip(window)
+end
+
+local function hideTip() GameTooltip:Hide() end
+
 local function rowAt(i)
     if rows[i] then return rows[i] end
     local row = { title = textAt(window.body, "GameFontHighlight", 4, 0) }
@@ -342,6 +419,24 @@ local function rowAt(i)
     row.input:SetScript("OnEditFocusGained", function(self) self.edge:SetVertexColor(0.93, 0.76, 0.45) end)
     row.input:SetScript("OnEditFocusLost", function(self) self.edge:SetVertexColor(0.62, 0.56, 0.44) end)
     row.input:SetAutoFocus(false)
+    row.swatch = button(window.body,32,"",function()
+        local original=decode(colorField,row.input:GetText()) or row.value
+        pickColor(row.swatch,original,function(hex)
+            row.input:SetText(hex)
+            row.swatch.fill:SetColorTexture(F.rgb(hex))
+        end)
+    end)
+    row.input.swatch = row.swatch
+    row.swatch:SetPoint("LEFT",row.input,"RIGHT",5,0)
+    row.swatch:SetScript("OnEnter",function(self) showTip(self,"Pick a color","Select a color or type a hex value.") end)
+    row.swatch:SetScript("OnLeave",hideTip)
+    row.input:SetScript("OnTextChanged",function(self)
+        if row.choices=="color" then
+            local hex=decode(colorField,self:GetText())
+            if hex then row.swatch.fill:SetColorTexture(F.rgb(hex)) end
+        end
+        updatePreview()
+    end)
     row.input:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
     row.input:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
     row.check = CreateFrame("CheckButton", nil, window.body, "UICheckButtonTemplate")
@@ -363,10 +458,23 @@ end
 
 local function setupChoices(row)
     row.choice:SetupMenu(function(_, menu)
+        if row.choices == profileChoices then
+            local function selected(id) return row.value == id end
+            local function choose(id) row.value = id end
+            menu:CreateRadio("Off", selected, choose, 0)
+            local counts = { Off = 1 }
+            for _, p in ipairs(draft.profiles) do counts[p.label] = (counts[p.label] or 0) + 1 end
+            for i, p in ipairs(draft.profiles) do
+                local name = counts[p.label] > 1 and (p.label .. " (" .. i .. ")") or p.label
+                menu:CreateRadio(name, selected, choose, p.bindingID)
+            end
+            return
+        end
         for _, option in ipairs(row.choices) do
             local label = row.key == "instance" and locationNames[option] or option
             menu:CreateRadio(label, function(value) return row.value == value end, function(value)
                 row.value = value
+                if row.key == "stance" then updatePreview() end
                 if row.key == "indicatorMode" then
                     draft.indicatorMode = value
                     F.refreshPicker(F.readPet())
@@ -377,6 +485,7 @@ local function setupChoices(row)
 end
 
 local function currentPage()
+    if page == "Pet Readiness" then return readinessFields, draft.readiness end
     if sectionFields[page] then return sectionFields[page], draft end
     local fields = advanced and {profileFields[3], profileFields[4], profileFields[5], profileFields[6]}
         or {profileFields[1], profileFields[2]}
@@ -411,25 +520,41 @@ local function pickAt(i)
     if picks[i] then return picks[i] end
     local pick = CreateFrame("Frame", nil, window.body)
     pick:SetSize(425, 28)
-    pick:SetPoint("TOPLEFT", 3, -122 - (i - 1) * 30)
+    pick:SetPoint("TOPLEFT", 3, -170 - (i - 1) * 30)
     pick.icon = pick:CreateTexture(nil, "ARTWORK")
     pick.icon:SetSize(21, 21)
     pick.icon:SetPoint("LEFT")
     pick.name = textAt(pick, "GameFontHighlightSmall", 26, 6)
-    pick.name:SetWidth(117)
+    pick.name:SetWidth(96)
     pick.name:SetWordWrap(false)
     pick.buttons = {}
     for k, caption in ipairs(choices) do
-        local b = button(pick, 88, caption, function()
+        local b = button(pick, k==1 and 83 or 62, caption, function()
             local profile = draft.profiles[page]
             local enabled
             if k ~= 1 then enabled = k == 2 end
             F.setAbility(profile, pick.ability, enabled)
             F.refreshPicker(F.readPet())
         end)
-        b:SetPoint("LEFT", 149 + (k - 1) * 91, 0)
+        b:SetPoint("LEFT", k==1 and 124 or 210+(k-2)*65, 0)
         pick.buttons[k] = b
     end
+    pick.optional = button(pick,82,"If present",function()
+        local profile=draft.profiles[page]
+        local rules=pick.ability.rules[profile]
+        if not rules or not rules[1] then return end
+        F.setAbility(profile,pick.ability,rules[1].on,not rules[1].optional)
+        F.refreshPicker(F.readPet())
+    end)
+    pick.optional:SetPoint("LEFT",340,0)
+    pick.optional:SetScript("OnEnter",function(self)
+        showTip(self,"If present","Skip this rule when the ability is missing from the pet bar. Required rules block the switch instead.")
+    end)
+    pick.optional:SetScript("OnLeave",hideTip)
+    pick:SetScript("OnEnter",function(self) showTip(self,self.ability.name,
+        self.ability.spell and "Choose an autocast setting for this profile." or "Missing from this pet bar.") end)
+    pick:SetMouseMotionEnabled(true)
+    pick:SetScript("OnLeave",hideTip)
     picks[i] = pick
     return pick
 end
@@ -505,10 +630,15 @@ function F.refreshPicker(state)
             b:SetEnabled(index ~= selected)
             b:SetText(index == selected and ("|cffffd274" .. choices[index] .. "|r") or choices[index])
         end
+        local optional = rules and rules[1].optional
+        pick.optional:SetEnabled(selected>1)
+        setButtonStyle(pick.optional,optional)
+        pick.optional:SetText(optional and "Optional" or "If present")
         pick:Show()
     end
     for i = #abilities + 1, #picks do picks[i]:Hide() end
-    window.body:SetHeight(128 + #abilities * 30)
+    window.body:SetHeight(176 + #abilities * 30)
+    updatePreview()
     updateScrollThumb(window.scroll)
 end
 
@@ -569,6 +699,7 @@ local function showTabs()
 end
 
 render = function()
+    rendering,colorOwner = true,nil
     local fields, target = currentPage()
     window.message:SetText("")
     showTabs()
@@ -585,6 +716,7 @@ render = function()
         row.check:Hide()
         row.input:ClearFocus()
         row.input:Hide()
+        row.swatch:Hide()
     end
     for _, pick in ipairs(picks) do pick:Hide() end
     for _, b in ipairs(pinButtons) do b:Hide() end
@@ -600,6 +732,9 @@ render = function()
         row.check:SetPoint("TOPLEFT", 210, -y + 2)
         row.choice:SetPoint("TOPLEFT", 209, -y)
         row.input:SetPoint("TOPLEFT", 210, -y)
+        row.input:SetWidth(kind=="color" and 171 or 208)
+        row.swatch:SetShown(kind=="color")
+        if kind=="color" then row.swatch.fill:SetColorTexture(F.rgb(target[key])) end
         row.title:SetText(field[2])
         row.title:Show()
         row.key, row.value, row.choices = key, target[key], kind
@@ -619,6 +754,21 @@ render = function()
     window.visibilityHeading:SetShown(general)
     window.body:SetHeight(#fields * 29 + 6 + (general and 56 or 0))
     window.pickerHeading:SetShown(profile and not advanced)
+    window.preview:SetShown(profile)
+    window.previewSummary:SetShown(profile)
+    window.overlap:SetShown(profile)
+    window.ruleHint:SetShown(profile and advanced)
+    if profile then
+        window.preview:ClearAllPoints()
+        window.preview:SetPoint("TOPLEFT",304,advanced and -126 or -62)
+        window.previewSummary:SetPoint("TOPLEFT",4,advanced and -157 or -92)
+        window.overlap:SetPoint("TOPLEFT",4,advanced and -189 or -124)
+        if advanced then window.body:SetHeight(224) end
+    end
+    rendering=false
+    if profile and advanced then updatePreview() end
+    window.readinessHint:SetShown(page == "Pet Readiness")
+    if page == "Pet Readiness" then window.body:SetHeight(208) end
     local hawks = page == "Hawk tracker"
     window.hawkHint:SetShown(hawks)
     window.moveHawks:SetShown(hawks)
@@ -674,6 +824,7 @@ local function addProfile(source)
     profile.favorite = "None"
     profile.bindingID = nil
     table.insert(draft.profiles, profile)
+    F.ensureProfileIDs(draft)
     page, advanced = #draft.profiles, false
     render()
     rows[1].input:SetFocus()
@@ -695,8 +846,10 @@ local function build()
     bg:SetAllPoints()
     F.skinTexture(bg, "Panel", 20, 13)
     local field = rect(window, {0.045, 0.055, 0.050, 0.97}, "BORDER")
-    field:SetPoint("TOPLEFT", 7, -7)
-    field:SetPoint("BOTTOMRIGHT", -7, 7)
+    -- Keep the fill inside the engraved corners of the panel texture.
+    local inset = 13
+    field:SetPoint("TOPLEFT", inset, -inset)
+    field:SetPoint("BOTTOMRIGHT", -inset, inset)
     local title = textAt(window, "GameFontNormalLarge", 18, 13)
     title:SetTextColor(0.93, 0.76, 0.45)
     title:SetText("Forever Pet Modes")
@@ -756,6 +909,9 @@ local function build()
     window.visibilityHeading = textAt(window.body, "GameFontNormal", 4, 151)
     window.visibilityHeading:SetTextColor(0.93, 0.76, 0.45)
     window.visibilityHeading:SetText("Visibility rules")
+    window.readinessHint = textAt(window.body, "GameFontHighlightSmall", 4, 105)
+    window.readinessHint:SetWidth(405)
+    window.readinessHint:SetText("Choose a profile to check when you enter an area or summon a pet. Solo applies only outside groups and instances.\n\nHover the amber paw to see what differs. Click the profile to apply it, or right-click the paw to dismiss. Nothing changes automatically.")
     window.hawkHint = textAt(window.body, "GameFontHighlightSmall", 4, 69)
     window.hawkHint:SetWidth(405)
     window.hawkHint:SetText("The tracker can stay visible with the main panel hidden. Drag it outside combat to place it anywhere.")
@@ -770,11 +926,34 @@ local function build()
     window.remove = button(window.body, 145, "Remove profile", function()
         if page <= 2 then return end
         table.remove(draft.profiles, page)
+        F.ensureProfileIDs(draft)
         page = math.min(page, #draft.profiles)
         render()
     end)
     window.remove:SetPoint("TOPLEFT", 155, -62)
-    window.pickerHeading = textAt(window.body, "GameFontNormal", 4, 98)
+    window.preview = button(window.body,114,"",function(self)
+        local profile=draft.profiles[page]
+        local original=advanced and decode(profileFields[3],rows[1].input:GetText()) or profile.color
+        pickColor(self,original,function(hex)
+            if advanced then rows[1].input:SetText(hex)
+            else profile.color=hex end
+        end)
+    end)
+    window.preview.caption:SetTextColor(1,0.97,0.87)
+    window.preview:SetScript("OnEnter",function(self)
+        showTip(self,"Active profile preview",window.previewSummary:GetText().."\nClick to change the active color.")
+    end)
+    window.preview:SetScript("OnLeave",hideTip)
+    window.previewSummary=textAt(window.body,"GameFontHighlightSmall",4,92)
+    window.previewSummary:SetSize(415,30)
+    window.previewSummary:SetJustifyV("TOP")
+    window.overlap=textAt(window.body,"GameFontHighlightSmall",4,124)
+    window.overlap:SetWidth(415)
+    window.overlap:SetWordWrap(false)
+    window.overlap:SetTextColor(1,0.78,0.44)
+    window.ruleHint=textAt(window.body,"GameFontHighlightSmall",4,130)
+    window.ruleHint:SetText("Add ? for optional rules, e.g. 16830=on?")
+    window.pickerHeading = textAt(window.body, "GameFontNormal", 4, 147)
     window.pickerHeading:SetTextColor(0.93, 0.76, 0.45)
     local footerRule = rect(window, {0.56, 0.46, 0.30, 0.45}, "BORDER")
     footerRule:SetPoint("BOTTOMLEFT", 14, 45)
@@ -783,7 +962,7 @@ local function build()
     window.message:SetWidth(443)
     window.message:SetTextColor(1, 0.80, 0.42)
     button(window, 128, "Reset to defaults", function()
-        draft, page, advanced = F.copy(F.defaults), "General", false
+        draft, page, advanced = F.loadSettings({}), "General", false
         render()
         window.message:SetText("Defaults are staged. Save to apply or Cancel to keep your settings.")
     end):SetPoint("BOTTOMLEFT", 15, 14)
@@ -843,6 +1022,7 @@ end
 function F.openSettings()
     if not window then build()
     elseif window:IsShown() then window:Hide() return end
+    colorOwner=nil
     page, advanced, draft = "General", false, F.copy(F.db)
     window.nav:SetVerticalScroll(0)
     window:Show()

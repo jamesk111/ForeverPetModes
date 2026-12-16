@@ -3,8 +3,7 @@ local buttons, favorites, ordinary = {}, {}, {}
 local metrics = F.panelMetrics
 
 local function horizontalAnchor(point)
-    if point:find("LEFT") then return 0 end
-    if point:find("RIGHT") then return 1 end
+    if point:find("LEFT") or point:find("RIGHT") then return 0 end
     return 0.5
 end
 
@@ -48,7 +47,7 @@ local function sharedProfileFontHeight(measure, profiles, available, minimum, ma
 end
 
 local function showTarget(b, state)
-    GameTooltip:SetOwner(b, "ANCHOR_TOP")
+    GameTooltip:SetOwner(b, "ANCHOR_NONE")
     GameTooltip:SetText(b.profile.label)
     if b.unavailable then GameTooltip:AddLine(b.unavailable, 1, 0.78, 0.38, true)
     else GameTooltip:AddLine("Click to apply", 1, 0.82, 0.4) end
@@ -56,7 +55,8 @@ local function showTarget(b, state)
     for _, rule in ipairs(b.profile.rules) do
         local spell = F.resolve(state, rule.id)
         local name = spell and spell.name or F.abilityName(rule.id) or ("Spell " .. rule.id)
-        GameTooltip:AddLine(name .. " autocast: " .. (rule.on and "ON" or "OFF"), 1, 1, 1)
+        local condition = rule.optional and (spell and " (if present)" or " (absent, skipped)") or ""
+        GameTooltip:AddLine(name .. " autocast: " .. (rule.on and "ON" or "OFF") .. condition, 1, 1, 1)
     end
     if not b.unavailable and F.failedProfile == b.profile then
         for _, difference in ipairs(F.differences(b.profile, state)) do
@@ -64,7 +64,7 @@ local function showTarget(b, state)
         end
     end
     F.bindingHint(b)
-    GameTooltip:Show()
+    F.showTooltip(F.panel)
 end
 
 local function actionButton(parent, template, name)
@@ -137,10 +137,10 @@ local function headerButton(panel, caption, hint, click)
         if not InCombatLockdown() then click() end
     end)
     b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
         GameTooltip:SetText(hint())
         if InCombatLockdown() then GameTooltip:AddLine("Available after combat.", 1, 1, 1) end
-        GameTooltip:Show()
+        F.showTooltip(F.panel)
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return b
@@ -167,7 +167,8 @@ local function createStanceControl(panel)
     hover:SetAllPoints()
     hover:SetColorTexture(1, 0.91, 0.72, 0.12)
     button.hoverTexture = hover
-    local menu = CreateFrame("Frame", nil, button)
+    -- The full stance button is hidden on the strip. Only the anchor changes.
+    local menu = CreateFrame("Frame", nil, panel)
     menu:SetFrameStrata("DIALOG")
     menu:SetClampedToScreen(true)
     menu:SetPoint("TOPLEFT", button, "BOTTOMLEFT", 0, -2)
@@ -239,9 +240,9 @@ local function createStanceControl(panel)
         GameTooltip:Hide()
     end
     button:SetScript("OnEnter", function()
-        GameTooltip:SetOwner(button, "ANCHOR_TOP")
+        GameTooltip:SetOwner(button, "ANCHOR_NONE")
         GameTooltip:SetText(InCombatLockdown() and "Change stance after combat" or "Choose pet stance")
-        GameTooltip:Show()
+        F.showTooltip(F.panel)
     end)
     button:SetScript("OnLeave", function() GameTooltip:Hide() end)
     button:SetScript("OnClick", function() toggleStanceMenu(button) end)
@@ -266,11 +267,11 @@ local function createCallCard()
     b.fill:SetColorTexture(0.10, 0.13, 0.11)
     F.attachBindingMenu(b)
     b:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
         GameTooltip:SetText(self.caption)
         if F.panel.reviveSpell then GameTooltip:AddLine("Shift-click to revive a missing pet.", 1, 1, 1) end
         F.bindingHint(self)
-        GameTooltip:Show()
+        F.showTooltip(self)
     end)
     b:SetScript("OnLeave", function() GameTooltip:Hide() end)
     return b
@@ -381,16 +382,79 @@ local function createResizeGrip(panel)
     end)
     grip:SetScript("OnEnter", function(self)
         self:SetAlpha(1)
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
         GameTooltip:SetText("Resize panel")
         GameTooltip:AddLine(InCombatLockdown() and "Available after combat." or "Drag to resize. Right-click for automatic size.", 1, 1, 1)
-        GameTooltip:Show()
+        F.showTooltip(F.panel)
     end)
     grip:SetScript("OnLeave", function(self)
         self:SetAlpha(0.55)
         GameTooltip:Hide()
     end)
     return grip
+end
+
+-- The left half of Mantle.tga holds the seal and hanging cloth. Only
+-- the cloth changes length. The right half is a single bear and gold corner.
+local sealBottom, frameInset, cornerInset = 32, 3, 1
+local margin, split = 4 / 512, 200 / 512
+local bearLeft, bearRight = 0.5 + margin, 1 - margin
+local function createMantle(panel)
+    local function sprite(layer, u1, u2, v1, v2)
+        local texture = panel:CreateTexture(nil, "BACKGROUND", nil, layer)
+        F.skinTexture(texture, "Mantle")
+        texture:SetTexCoord(u1, u2, v1, v2)
+        return texture
+    end
+    -- Four clear pixels on each side isolate the two sprites when filtered.
+    local seal = sprite(4, margin, 0.5 - margin, 0, split)
+    seal:SetPoint("TOPLEFT", panel.bg, "TOPLEFT", -1, 4)
+    seal:SetSize(53, sealBottom + 4)
+    local banner = sprite(3, margin, 0.5 - margin, split, 1)
+    banner:SetPoint("TOPLEFT", seal, "BOTTOMLEFT")
+    banner:SetPoint("TOPRIGHT", seal, "BOTTOMRIGHT")
+    local bear = sprite(2, bearLeft, bearRight, 0, 1)
+    bear:SetPoint("BOTTOMLEFT", panel.bg, "BOTTOMLEFT", frameInset, cornerInset)
+    -- Reuse the panel's transparent corner to tuck the cropped gold leaves
+    -- under the bevel. Keep the other three corners outside the illustration.
+    local mask = panel:CreateMaskTexture()
+    F.skinTexture(mask, "Panel")
+    mask:SetPoint("BOTTOMLEFT", panel.bg, "BOTTOMLEFT", frameInset, frameInset)
+    bear:AddMaskTexture(mask)
+
+    local rule = panel:CreateTexture(nil, "BACKGROUND", nil, 1)
+    rule:SetColorTexture(1, 1, 1, 1)
+    rule:SetGradient("HORIZONTAL", CreateColor(0.87, 0.67, 0.33, 0.67), CreateColor(0.63, 0.48, 0.29, 0))
+    rule:SetHeight(1)
+    rule:SetPoint("TOPLEFT", panel, "TOPLEFT", 28, -25)
+    rule:SetPoint("TOPRIGHT", panel.settingsButton, "BOTTOMLEFT", -metrics.gap, 1)
+    return { seal=seal, banner=banner, bear=bear, mask=mask, rule=rule }
+end
+
+-- Wait for the stance and skills to wrap before fitting the corner art.
+function F.layoutMantle(panel, totalHeight, spareHeight)
+    local art = panel.mantle
+    local aspect = 714 / 770
+    local gutter = panel.leftGutter - frameInset - cornerInset
+    local below = spareHeight + metrics.gripSize - cornerInset - metrics.gap
+    local maxWidth = gutter + panel.contentWidth - metrics.gap
+
+    -- Frame the head in the lower half of the panel. At most 30% of the
+    -- shoulder can tuck behind the left border before reaching the ear.
+    local portrait = math.min(totalHeight / 2, gutter / (0.70 * aspect))
+    local height = math.min(totalHeight - sealBottom - metrics.gap, maxWidth / aspect,
+        math.max(gutter / aspect, portrait, below))
+    local fullWidth = height * aspect
+    -- Reveal the shoulder gradually once the entire face fits below the skills.
+    local width = math.min(fullWidth, gutter + 1.5 * math.max(0, below - portrait))
+    local hem = math.min(170, totalHeight - cornerInset - height * 0.57)
+    if art.height == height and art.width == width and art.hem == hem then return end
+    art.height, art.width, art.hem = height, width, hem
+    local visible = (bearRight - bearLeft) * width / fullWidth
+    art.bear:SetTexCoord(bearRight - visible, bearRight, 0, 1)
+    art.bear:SetSize(width, height)
+    art.mask:SetSize(math.max(256, width + 20), math.max(128, height + 20))
+    art.banner:SetHeight(math.max(1, hem - sealBottom))
 end
 
 function F.createPanel()
@@ -408,8 +472,11 @@ function F.createPanel()
     panel:RegisterForDrag("LeftButton")
     panel.bg = panel:CreateTexture(nil, "BACKGROUND")
     F.skinTexture(panel.bg, "Panel", 20, 13)
+    panel.compactBody = panel:CreateTexture(nil, "BACKGROUND")
+    F.skinTexture(panel.compactBody, "Panel", 20, 13)
+    panel.compactBody:Hide()
     panel.crest = panel:CreateTexture(nil, "ARTWORK")
-    F.skinTexture(panel.crest, "Crest")
+    F.skinTexture(panel.crest, "Medallion")
     panel.title = label(panel, "GameFontNormalSmall")
     panel.title:SetWordWrap(false)
     panel.title:SetText("Pet Control")
@@ -433,15 +500,20 @@ function F.createPanel()
     panel.compactRule2:SetWidth(1)
     panel.compactRule2:Hide()
     local stanceBadge = CreateFrame("Button", nil, panel)
-    stanceBadge:SetSize(18, 18)
+    stanceBadge:SetSize(28, 24)
     stanceBadge:EnableMouse(true)
     stanceBadge:RegisterForClicks("LeftButtonUp")
     stanceBadge.fill = stanceBadge:CreateTexture(nil, "BACKGROUND")
     stanceBadge.fill:SetAllPoints()
     stanceBadge.fill:SetColorTexture(0.09, 0.10, 0.09, 0.95)
     stanceBadge.icon = stanceBadge:CreateTexture(nil, "ARTWORK")
-    stanceBadge.icon:SetPoint("TOPLEFT", 2, -2)
-    stanceBadge.icon:SetPoint("BOTTOMRIGHT", -2, 2)
+    stanceBadge.icon:SetSize(16, 16)
+    stanceBadge.icon:SetPoint("LEFT", 2, 0)
+    local caret = stanceBadge:CreateTexture(nil, "ARTWORK")
+    caret:SetAtlas("common-icon-forwardarrow")
+    caret:SetRotation(-math.pi / 2)
+    caret:SetSize(8, 8)
+    caret:SetPoint("RIGHT", -2, 0)
     stanceBadge.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
     stanceBadge.rim = stanceBadge:CreateTexture(nil, "OVERLAY")
     stanceBadge.rim:SetAllPoints()
@@ -454,18 +526,15 @@ function F.createPanel()
         if panel.toggleStanceMenu then panel.toggleStanceMenu(self) end
     end)
     stanceBadge:SetScript("OnEnter", function(self)
-        if not self.stance then return end
-        GameTooltip:SetOwner(self, "ANCHOR_TOP")
-        GameTooltip:SetText("Stance: " .. self.stance)
+        GameTooltip:SetOwner(self, "ANCHOR_NONE")
+        GameTooltip:SetText("Stance: " .. (self.stance or "Unknown"))
         GameTooltip:AddLine(InCombatLockdown() and "Change stance after combat." or "Click to change stance.", 0.85, 0.82, 0.72)
-        GameTooltip:Show()
+        F.showTooltip(F.panel)
     end)
     stanceBadge:SetScript("OnLeave", function() GameTooltip:Hide() end)
     stanceBadge:Hide()
     panel.compactStance = stanceBadge
-    panel.bears = panel:CreateTexture(nil, "BACKGROUND", nil, 2)
-    F.skinTexture(panel.bears, "Bears")
-    panel.bears:SetPoint("BOTTOMLEFT", panel, "BOTTOMLEFT", 5, 5)
+    panel.mantle = createMantle(panel)
     F.createPetControls(panel, actionButton)
     panel.resizeGrip = createResizeGrip(panel)
     panel.callCard = createCallCard()
@@ -475,7 +544,7 @@ function F.createPanel()
         if not F.db.locked and not InCombatLockdown() then panel:StartMoving() end
     end
     local function stopMoving()
-        if InCombatLockdown() then return end
+        if InCombatLockdown() or F.db.locked then return end
         panel:StopMovingOrSizing()
         local p, _, r, x, y = panel:GetPoint()
         F.db.position = { point = p, relative = r, x = x + panel.foldedWidth * horizontalAnchor(p), y = y }
@@ -485,7 +554,7 @@ function F.createPanel()
     panel:SetScript("OnDragStop", stopMoving)
     local strip = CreateFrame("Frame", nil, panel)
     strip:SetPoint("TOPLEFT", panel, "TOPLEFT")
-    panel.title:SetTextColor(0.83, 0.81, 0.68)
+    panel.title:SetTextColor(0.94, 0.83, 0.61)
     strip:EnableMouse(true)
     strip:RegisterForDrag("LeftButton")
     strip:SetScript("OnDragStart", startMoving)
@@ -498,10 +567,10 @@ function F.createPanel()
         self.mark:SetColorTexture(0.90, 0.83, 0.68)
         if panel.compact then
             panel.crest:SetVertexColor(1, 0.96, 0.82)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetOwner(self, "ANCHOR_NONE")
             GameTooltip:SetText("Pet Control")
             GameTooltip:AddLine("Drag to move panel.", 1, 1, 1)
-            GameTooltip:Show()
+            F.showTooltip(F.panel)
         end
     end)
     strip:SetScript("OnLeave", function(self)
@@ -510,6 +579,7 @@ function F.createPanel()
         if GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     panel.dragStrip = strip
+    F.readiness.create(panel, startMoving, stopMoving)
 end
 
 function F.layout(resizing)
@@ -547,20 +617,23 @@ function F.layout(resizing)
     local buttonWidth = d.columnWidth > 0 and (leftWidth - (cols - 1) * d.spacing) / cols or preferredCell
     local badgeWidth = metrics.moodSize + gap + metrics.petNameWidth
     if d.showPetNumbers then badgeWidth = metrics.moodSize + 2 * gap + 72 + metrics.meterNumberWidth end
-    local commandWidth = 3 * (d.icons and d.height or 64) + 2 * gap
+    local commandWidth = 3 * (d.commandIcons and d.height or 64) + 2 * gap
     local rightWidth = math.max(d.showRecall and commandWidth or 0, d.showHappiness and badgeWidth or 0, hasCare and 92 or 0)
-    local rail = expanded and 38 or 24
-    local fullWidth = 2 * pad + 38 + leftWidth
+    -- In two-column mode the trim shares six units of the divider's space.
+    local fullRail = rightWidth > 0 and 44 or 38
+    local rail = expanded and fullRail or 24
+    local fullWidth = 2 * pad + fullRail + leftWidth
     if rightWidth > 0 then fullWidth = fullWidth + 2 * gap + metrics.dividerWidth + rightWidth end
     local rightX = pad + rail + leftWidth + 2 * gap + metrics.dividerWidth
     local width, top, rowHeight = fullWidth, d.title and 30 or 24, d.height
     panel.compactSkillsWidth = d.skillDisplay == "Name only" and 172 or 118
+    panel.moodIcon.packed = false
     if panel.compact then
         local state = F.readPet()
         local rowsNow = state.reason and {} or F.indicatorRows(state)
         local hasStance = not state.reason and state.stance ~= nil
         local bucket = math.min(2, #rowsNow)
-        local groupGap = 9
+        local groupGap = 5
         panel.compactSkillBucket = bucket
         panel.compactHasStance = hasStance
         if bucket == 0 then panel.compactSkillsWidth = 0
@@ -569,20 +642,49 @@ function F.layout(resizing)
         rowHeight = math.min(32, d.height)
         local maxCompactWidth = d.icons and (rowHeight + 12) or 80
         buttonWidth = math.max(minCell, math.min(preferredCell, maxCompactWidth))
+        -- Fit to the expanded panel first. At extreme scales wrap before
+        -- shrinking the whole frame, and never discard a bound profile.
+        local screen = UIParent.GetWidth and UIParent:GetWidth()
+        local limit = screen and math.max(1, screen - 12) / d.scale or math.huge
+        local budget = math.min(fullWidth, limit)
+        local fixed = 2 * pad + rail + groupGap + (hasStance and 28 + gap or 0)
+            + panel.compactSkillsWidth + ((hasStance or bucket > 0) and groupGap or gap) + 24
+        local function cellRoom()
+            local badge = d.showHappiness and badgeWidth + groupGap or 0
+            return math.floor((budget - fixed - badge - (cols - 1) * d.spacing) / cols)
+        end
+        if d.showHappiness and cellRoom() < minCell then
+            panel.moodIcon.packed = true
+            badgeWidth = metrics.moodSize + gap + 94
+        end
+        if cellRoom() < minCell and bucket == 2 then
+            local single = d.skillDisplay == "Name only" and 96 or 60
+            fixed = fixed - panel.compactSkillsWidth + single
+            panel.compactSkillsWidth = single
+        end
+        while cols > 1 and cellRoom() < minCell and (budget == limit or cols > 2) do
+            cols = cols - 1
+        end
+        rows = math.ceil(n / cols)
+        buttonWidth = math.max(minCell, math.min(buttonWidth, cellRoom()))
         local profilesWidth = cols * buttonWidth + (cols - 1) * d.spacing
-        panel.compactRule1X = pad + rail + profilesWidth + 4
+        local badgeSpace = d.showHappiness and (badgeWidth + groupGap) or 0
+        -- Give the seal spare room only after fitting all clickable content.
+        local spare = math.max(0, math.floor(budget - fixed - badgeSpace - profilesWidth))
+        rail = math.min(60 - pad, rail + spare)
+        panel.compactRule1X = pad + rail + profilesWidth + math.floor(groupGap/2)
         rightX = pad + rail + profilesWidth + groupGap
         panel.compactBadgeX = rightX
-        local badgeSpace = d.showHappiness and (badgeWidth + groupGap) or 0
         if d.showHappiness and (hasStance or bucket > 0) then
-            panel.compactRule2X = rightX + badgeWidth + 4
+            panel.compactRule2X = rightX + badgeWidth + math.floor(groupGap/2)
         else
             panel.compactRule2X = nil
         end
         panel.compactStanceX = rightX + badgeSpace
-        panel.compactSkillsX = panel.compactStanceX + (hasStance and (18 + gap) or 0)
+        panel.compactSkillsX = panel.compactStanceX + (hasStance and (28 + gap) or 0)
         local trailingGap = (hasStance or bucket > 0) and groupGap or gap
         width = panel.compactSkillsX + panel.compactSkillsWidth + trailingGap + 24 + pad
+        if width > limit then panel:SetScale(d.scale * limit / width) end
         panel.compactRowHeight = math.max(rows * rowHeight + (rows - 1) * d.spacing,
             d.showHappiness and metrics.moodSize or 0, metrics.chipHeight, 26)
         top = pad
@@ -601,12 +703,19 @@ function F.layout(resizing)
         panel.compactStance:Hide()
     end
     panel.foldedWidth = fullWidth - width
-    panel.bears:SetSize(rail + pad, math.min(118, top + rowHeight + 54))
-    panel.bears:SetAlpha(d.opacity * 0.87)
-    panel.bears:SetShown(expanded)
+    local art = panel.mantle
+    panel.leftGutter = pad + rail
+    art.seal:SetShown(expanded)
+    art.banner:SetShown(expanded)
+    art.bear:SetShown(expanded)
+    art.rule:SetShown(expanded and d.title)
+    art.seal:SetAlpha(d.opacity)
+    art.banner:SetAlpha(d.opacity)
+    art.bear:SetAlpha(d.opacity * 0.84)
+    art.rule:SetAlpha(d.opacity)
     local headerY = math.max(6, math.floor((top - 20) / 2) + 1)
     panel.title:SetWidth(math.max(1, width - 130))
-    panel.title:SetFontHeight(12)
+    panel.title:SetFontHeight(13)
     panel.title:ClearAllPoints()
     panel.title:SetPoint("LEFT", panel, "TOPLEFT", pad + rail, -(headerY + 10))
     panel.title:SetJustifyH("LEFT")
@@ -622,6 +731,7 @@ function F.layout(resizing)
     if expanded then
         panel.dragStrip:SetPoint("TOPRIGHT", panel, "TOPRIGHT", -(pad + 44 + 2 * gap), 0)
         panel.dragStrip:SetHeight(top)
+        F.readiness.layout(panel)
     else
         panel.dragStrip:SetSize(rail + pad, panel.compactRowHeight + 2 * pad)
     end
@@ -662,16 +772,25 @@ function F.layout(resizing)
         expanded and -(pad + rail) or -panel.compactSkillsX, expanded and -metrics.gripSize or -pad)
     panel.measuredHeight = nil
     panel:ClearAllPoints()
-    -- Keep the profile column in place as the panel changes width.
+    -- Keep the saved screen edge, or the profile column for a center anchor.
     local x = d.position.x - panel.foldedWidth * horizontalAnchor(d.position.point)
     panel:SetPoint(d.position.point, UIParent, d.position.relative, x, d.position.y)
-    panel.bg:SetAlpha(d.opacity)
-    panel.crest:SetAlpha(d.opacity)
-    panel.crest:ClearAllPoints()
-    panel.crest:SetPoint("CENTER", panel, "TOPLEFT", expanded and 25 or 18, expanded and -12 or -(pad + panel.compactRowHeight / 2))
-    -- Crop the existing crest to its central paw seal.
-    panel.crest:SetTexCoord(0.39, 0.61, 0, 1)
-    panel.crest:SetSize(expanded and 34 or 19, expanded and 28 or 16)
+    -- Keep the full bounds for dragging, live footer reflow and hawk docking.
+    -- The compact rails start under the seal and end at the usual right edge.
+    panel.bg:SetAlpha(expanded and d.opacity or 0)
+    panel.compactBody:SetShown(panel.compact)
+    panel.crest:SetShown(panel.compact)
+    if panel.compact then
+        local center = (panel.leftGutter - 2) / 2
+        local inset = 5
+        panel.compactBody:SetAlpha(d.opacity)
+        panel.compactBody:ClearAllPoints()
+        panel.compactBody:SetPoint("BOTTOMRIGHT", panel.bg, "BOTTOMRIGHT", 0, inset)
+        panel.compactBody:SetPoint("TOPLEFT", panel.bg, "TOPLEFT", center, -inset)
+        panel.crest:SetAlpha(d.opacity)
+        panel.crest:ClearAllPoints()
+        panel.crest:SetPoint("CENTER", panel.bg, "LEFT", center, 0)
+    end
     panel.title:SetShown(expanded and d.title)
     local used = {}
     for i, profile in ipairs(d.profiles) do
@@ -826,9 +945,12 @@ function F.paint(state)
         b.selection:SetShown(active)
         b.mark:SetShown(active)
         b.icon:SetShown(F.db.icons)
-        b.warning:SetShown(b.unavailable ~= nil or F.failedProfile == profile)
+        local locked = InCombatLockdown() or IsModifierKeyDown()
+        b.fill:SetAlpha(locked and 0.68 or 1)
+        b.warning:SetShown(not locked and (b.problem ~= nil or F.failedProfile == profile))
         if GameTooltip:IsOwned(b) then showTarget(b, state) end
     end
+    F.readiness.paint(F.panel, state, buttons)
     F.paintIndicators(F.panel, state, matches)
     F.refreshMinimapTooltip(state)
 end

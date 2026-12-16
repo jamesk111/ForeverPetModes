@@ -45,11 +45,11 @@ for i = 1, 4 do
 end
 
 local function commandTooltip(b)
-    GameTooltip:SetOwner(b, "ANCHOR_TOP")
+    GameTooltip:SetOwner(b, "ANCHOR_NONE")
     GameTooltip:SetText(b.bindingText and (b.caption .. " (" .. b.bindingText .. ")") or b.caption)
     GameTooltip:AddLine(b.help, 1, 1, 1, true)
     F.bindingHint(b)
-    GameTooltip:Show()
+    F.showTooltip(F.panel)
 end
 
 function F.createPetControls(panel, actionButton)
@@ -110,11 +110,11 @@ function F.createPetControls(panel, actionButton)
         b:SetAttribute("useOnKeyDown", false)
         F.attachBindingMenu(b)
         b:SetScript("OnEnter", function(self)
-            GameTooltip:SetOwner(self, "ANCHOR_TOP")
+            GameTooltip:SetOwner(self, "ANCHOR_NONE")
             GameTooltip:SetText(self.caption)
             if spell.help then GameTooltip:AddLine(spell.help, 1, 1, 1, true) end
             F.bindingHint(self)
-            GameTooltip:Show()
+            F.showTooltip(F.panel)
         end)
         b:SetScript("OnLeave", function() GameTooltip:Hide() end)
         panel.care[i] = b
@@ -205,7 +205,7 @@ function F.layoutPetCommands(panel, d, expanded, x, top, width, border, insetFil
         insetFill(b, border)
         local iconSize = math.max(4, math.min(cell, d.height) - 2 * d.border - 4)
         b.icon:SetSize(iconSize, iconSize)
-        b.icon:SetShown(d.icons)
+        b.icon:SetShown(d.commandIcons)
         b.text:ClearAllPoints()
         local inset = math.max(1, math.min(3, border))
         local inside = d.height - 2 * inset
@@ -217,7 +217,7 @@ function F.layoutPetCommands(panel, d, expanded, x, top, width, border, insetFil
         b.centeredTop, b.keyedTop, b.glyphInset = centeredTop, keyedTop, inset + 3
         b.text:SetHeight(labelHeight)
         b.text:SetFontHeight(math.min(12, labelHeight))
-        b.text:SetShown(not d.icons)
+        b.text:SetShown(not d.commandIcons)
         b.hotkey:ClearAllPoints()
         b.hotkey:SetPoint("TOPRIGHT", -(inset + 4), -inset)
         b.hotkey:SetHeight(keyHeight)
@@ -226,7 +226,7 @@ function F.layoutPetCommands(panel, d, expanded, x, top, width, border, insetFil
         b.glyph:ClearAllPoints()
         b.glyph:SetSize(16, 16)
         b.glyph:SetPoint("TOPLEFT", inset + 3, -(keyedTop - 2))
-        b.glyphRoom = not d.icons and keyHeight >= 9 and cell - 19 - 2 * inset or 0
+        b.glyphRoom = not d.commandIcons and keyHeight >= 9 and cell - 19 - 2 * inset or 0
         b.capWidth = cell - 2 * (inset + 1)
         b.keycap:ClearAllPoints()
         b.keycap:SetPoint("TOPRIGHT", -(inset + 1), -inset)

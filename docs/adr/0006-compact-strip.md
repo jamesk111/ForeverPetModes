@@ -1,5 +1,7 @@
 # ADR 0006 · A compact strip and direct pet controls
 
+The [0.6.0 update](0008-context-and-trips.md) adds a clickable stance control to the strip and adapts it to narrow screens. The original decision follows.
+
 ## Decision
 
 Use the existing folded-panel preference to open a horizontal strip. The profile buttons, portrait, health and XP meters, and ability switches are the same widgets in both views. Command and care rows belong to the full panel. The full panel retains its own saved dimensions. Both layouts use the same secure visibility rules and pet data.

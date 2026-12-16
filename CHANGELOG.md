@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.6.0 · December 16, 2026
+
+- **Pet Readiness** lights the paw when your pet differs from your preferred profile. Hover to see the changes, click the profile to apply them or right-click the paw to dismiss for this visit. Choose a profile or Off separately for solo outdoor play, dungeons and raids under **/fpm → Pet Readiness**. Manual changes update the reminder. Nothing switches automatically.
+- **Pet controls** now offer stance selection in compact mode, improved resizing and a new pet details card. Tooltips leave buttons clear and account for the food tray and hawk tracker.
+- **Pet Training Guide** adds local teachers, other skills a beast teaches and saved teacher choices. Recommendations skip disputed information and Teach requires an exact Beast Training offer.
+- **Profiles** support optional skills, color previews and overlap hints. Right-click a food to mark it as a favorite.
+- Improved hawk countdown consistency after combat and reduced work during health and XP updates.
+
+Restart WoW after upgrading to load the new artwork and modules.
+
 ## v0.5.0
 
 - Redesigned the full Pet Control HUD, compact strip, hawk tracker, Pet Training Guide, and `/fpm` settings window with a unified charcoal-and-gold visual theme, engraved bear artwork, live pet portrait, and framed hotkey caps.

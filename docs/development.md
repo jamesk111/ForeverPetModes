@@ -2,24 +2,47 @@
 
 ## Local setup
 
-Clone the repository, change to its root and install Lua 5.1 and Python 3. The game loads seventeen Lua files in manifest order and discovers Bindings.xml at the addon root. Use `/reload` for Lua changes. Restart the client if new modules or keybindings are missing.
+Clone the repository, change to its root and install Lua 5.1 and Python 3. The game loads twenty Lua files in manifest order and discovers Bindings.xml at the addon root. Use `/reload` for Lua changes. Restart the client if new modules or keybindings are missing.
 
 ```bash
 for file in ForeverPetModes/*.lua; do luac5.1 -p "$file" || exit 1; done
 lua5.1 tests/run.lua
 python3 -m unittest discover -s tests
-python3 tools/package.py 0.5.0
+python3 tools/package.py 0.6.0
 ```
 
 The harness loads modules through the TOC, supplies fixture pet slots and fires events through the addon frame. It checks localization and ranks, manual transitions, partial failure feedback, pre-click slot reordering, missing/dead pets, restricted values, combat guards, profile parsing, persistence and staged settings changes. The harness inspects macro strings. Blizzard's protected execution, actual event delivery and visual rendering require the game.
+
+The readiness ring and badge ship in `Media/Readiness.tga`. To rebuild the texture after editing the gradient, run `lua5.1 tools/build_readiness.lua` at the repository root. This standalone tool takes an optional destination filename. It never runs in the game.
 
 The packager checks the TOC version, Lua module membership and unique keybinding names. It includes the TOC, referenced Lua modules, Bindings.xml and license under a single addon directory. It reopens the ZIP and checks CRCs, paths and bytes.
 
 ## Manual acceptance on Forever
 
+For 0.6.0, use `/reload` from preview.14. Open `/fpm` over a bright background and verify that all four gold corner engravings remain visible around the dark settings fill. With hawks docked below Solo, confirm the Attack tip hugs the panel while the Solo tip clears the tracker. Move the panel against the top edge. Hover Stay and move across Follow, Attack and Feed. Check that the entire row stays visible. Open the food tray and a keybinding menu. Verify that old tips clear. Repeat in compact mode with profiles, skills and stance, near the other edges, in combat and at different scales. Check a detached tracker, the Call card, settings, Training and the native item tooltip with its price and binding lines.
+
+Test a fresh install and an upgrade with customized profiles. Check **/fpm → Pet Readiness** for preserved assignments and Off for previously customized defaults.
+
+1. Outside a group with Solo active, temporarily assign Dungeon to **Solo outdoors**. Save and hover the amber paw. Verify the stance and localized Growl differences against the pet bar. Switch layouts, lock the panel and hide the pet badge. Verify a bright amber ring centered on the round paw in each layout. Check the round exclamation badge, the transparent center and the left edge of the first profile at low and high scales. The controls should stay in place.
+2. Correct just one difference. Verify it drops off the open card. Click the assigned profile and check that the reminder clears after the pet bar updates. Change Growl manually and verify the reminder returns. Right-click to dismiss and verify another profile change stays quiet. Restore the original outdoor preference.
+3. Enter a dungeon with Solo active. Dismiss via right-click. Move between subzones, enter and leave combat, then switch pets or leave and reenter the instance. Only a fresh visit with a confirmed mismatch should prompt again. Check solo, grouped outdoor and raid transitions with distinct assignments.
+4. Disable one assignment, rename another and remove an assigned custom profile. Check Save, Cancel, reload and reset. Confirm that a blocked profile, dead pet, missing required skill or unreadable bar produces no prompt.
+
+Collapse the panel, drag the paw to the left screen edge, and verify the gold rails start behind it. Check that the leaf tips fit on screen, Solo still clicks at its left edge, and the hawk tracker docks below the outer edge of the paw. Repeat with wrapped skills and a narrow window. Expand again and verify the original background and controls return.
+
+Check the round seal between the two branches for stray leaves or fabric. Restart if the new medallion or leaf textures are missing. Check the compact drag handle with wrapped skills, long profiles and a locked panel. On the pet card, check that the stems meet under the paw and the leaves clear long names. Restart when upgrading from a version without PetCard.
+
+Drag the lower-right corner down slowly and then across. Check the join between the paw and the banner at several UI scales. The seal should stay round and the enlarged face should remain clear of the fabric. Check that the lower gold leaves stay inside the bevel. Drag through the transition from a close-up to the full shoulder. Verify that the bear stays clear of skill rows as they wrap. On a tall, narrow panel the bear should stay left of the divider. Switch to compact and back, then right-click the corner to restore automatic sizing. Check the artwork with the title hidden and at zero background opacity.
+
+Hover the name, portrait and meters in full and compact layouts near each edge. Check long names, a pet with no XP target, unpinned skills and a missing pinned skill. Watch changes to health, power and XP while hovering. Swap pets, enter combat and hide the panel. Check that stale rows clear, combat hides the lesson, and the portrait opens Training outside combat. Compare with a normal item tooltip to verify isolation.
+
+Compare the native bar with both stance controls through combat entry and exit. At high scale, check four profiles, four abilities, a right-edge anchor and compact HP with XP on hover. Preview and cancel a color edit, save another and reload. Try an optional rule with a different pet and a required rule with its spell missing. Right-click food, sort the bags, reload and verify the star follows the item without feeding.
+
+Select a non-default teacher and track it. Reload, return to the goal and check the map destination before setting a waypoint. Use **In this zone** and compare two ranks from the same teacher. Learn one, check that it disappears from the extras and finish teaching the intended pet. Summon another pet and verify its useful hints immediately. Check disputed requirements against the [evidence checklist](training-evidence.md). Confirm that an unmatched teacher never appears in either tooltip mode, search or map actions. Close Beast Training and swap pets to check that **Teach** disappears. Observe a trainer offer and verify that only its exact rank gets a trainer pin.
+
 For Pet Training, click the portrait in both full and compact layouts, then try `/fpm training` with the HUD hidden. At high UI scale, select a skill and use the **Skills** back button. Search **Ghostpaw Alpha**, select Furious Howl rank 2, and compare the source marker with a waypoint you set yourself. Exercise a tracked trip and a trainer-taught passive on the live client. The [training specification](pet-training-guide.md#release-acceptance) records the remaining acceptance checks.
 
-To reproduce the skill catalog, check out the [pinned TrueshotLodge revision](https://github.com/chazlander/TrueshotLodge/tree/6d122f6e925e49b0e30c179917ce1056d9200cd3) and run `lua5.1 tools/import_training.lua /path/to/TrueshotLodge > ForeverPetModes/TrainingCatalog.lua` from this repository. The packaged TRAINING-LICENSE.txt accompanies that data. Compare any new revision against the rank inventory and review changes in costs, families, teachers and locations before packaging.
+To reproduce the skill catalog, check out the [pinned TrueshotLodge revision](https://github.com/chazlander/TrueshotLodge/tree/6d122f6e925e49b0e30c179917ce1056d9200cd3) and run `lua5.1 tools/import_training.lua /path/to/TrueshotLodge > /tmp/TrainingCatalog.lua` from this repository. Compare the result using `diff -u ForeverPetModes/TrainingCatalog.lua /tmp/TrainingCatalog.lua`. The [review table](../tools/training_evidence.lua) controls what can ship. The packaged TRAINING-LICENSE.txt accompanies that data. Compare any new revision against the rank inventory and review changes in costs, families, teachers and locations before packaging.
 
 With **General → Show main panel** unchecked and no hawks active, use `/fpm movehawks`, drag the tab away and release it. Summon a hawk, show the main panel and reload. Check that the tab returns to its chosen spot. Right-click it and open Feed to verify it docks to the picker again. Toggle each surface separately, then enable **Show empty hawk tracker** and verify that it shows 0/2 after the last hawk goes away.
 

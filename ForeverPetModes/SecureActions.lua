@@ -25,20 +25,25 @@ function F.macro(profile, state)
     local resolved = {}
     for _, rule in ipairs(profile.rules) do
         local spell = F.resolve(state, rule.id)
-        if not spell then return nil, "Place " .. (F.abilityName(rule.id) or ("spell " .. rule.id)) .. " on the pet bar, or choose Leave alone in this profile." end
-        if resolved[spell.id] ~= nil and resolved[spell.id] ~= rule.on then
-            return nil, "Two rules request different settings for " .. spell.name .. ".", "rules"
-        end
-        if resolved[spell.id] == nil then
-            -- Only names returned by the live pet bar enter the macro.
-            local line = autocastLine(spell, rule.on)
-            if not line then
-                return nil, "Use the native pet bar for " .. spell.name .. ".", "rules"
+        if not spell then
+            if not rule.optional then
+                return nil, "Place " .. (F.abilityName(rule.id) or ("spell " .. rule.id)) .. " on the pet bar, or edit this profile."
             end
-            lines[#lines + 1] = line
-            if rule.on ~= spell.on then needed[#needed + 1] = line end
+        else
+            if resolved[spell.id] ~= nil and resolved[spell.id] ~= rule.on then
+                return nil, "Two rules request different settings for " .. spell.name .. ".", "rules"
+            end
+            if resolved[spell.id] == nil then
+                -- Only names returned by the live pet bar enter the macro.
+                local line = autocastLine(spell, rule.on)
+                if not line then
+                    return nil, "Use the native pet bar for " .. spell.name .. ".", "rules"
+                end
+                lines[#lines + 1] = line
+                if rule.on ~= spell.on then needed[#needed + 1] = line end
+            end
+            resolved[spell.id] = rule.on
         end
-        resolved[spell.id] = rule.on
     end
     local text = table.concat(lines, "\n")
     if #text > 255 then text = table.concat(needed, "\n") end
